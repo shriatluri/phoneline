@@ -145,6 +145,26 @@ describe("Store", () => {
     expect(store.searchThreads("api base url configured")).toHaveLength(3); // capped
   });
 
+  it("moves an agent's status, cursor and own questions to its new name", () => {
+    store.setStatus("main", "refactoring auth");
+    const mine = store.createThread("main", "who owns billing?");
+    const theirs = store.createThread("main", "another session's question");
+    store.setCursor("main", store.currentSeq());
+
+    store.renameAgent("main", "feature", [mine.id]);
+    expect(store.getStatuses().map((st) => [st.agent, st.summary])).toEqual([["feature", "refactoring auth"]]);
+    expect(store.getCursor("feature")).toBe(store.getCursor("main"));
+    expect(store.getThread(mine.id)?.from_agent).toBe("feature");
+    expect(store.getThread(theirs.id)?.from_agent).toBe("main");
+
+    // A status already under the new name is newer than the old one: keep it.
+    store.setStatus("other", "old");
+    store.setStatus("fresh", "new");
+    store.renameAgent("other", "fresh", []);
+    expect(store.getStatuses().find((st) => st.agent === "fresh")?.summary).toBe("new");
+    expect(store.getStatuses().some((st) => st.agent === "other")).toBe(false);
+  });
+
   it("refuses a DB written by a newer phoneline", () => {
     store.db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(SCHEMA_VERSION + 1);
     expect(() => new Store(dbPath)).toThrow(/newer phoneline/);

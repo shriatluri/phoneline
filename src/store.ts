@@ -403,6 +403,32 @@ export class Store {
     });
   }
 
+  /**
+   * Carry an agent's state over to a new name, after its branch changed
+   * mid-session: its status, its read position, and the questions it asked
+   * (`threadIds`), so their answers still reach it. Only call this for an
+   * old name that this process was the last to act as.
+   */
+  renameAgent(from: string, to: string, threadIds: number[], now = Date.now()): void {
+    this.write(() => {
+      this.registerAgent(to, now);
+      const old = this.db.prepare("SELECT * FROM statuses WHERE agent = ?").get(from) as Status | undefined;
+      this.db.prepare("DELETE FROM statuses WHERE agent = ?").run(from);
+      const mine = this.db.prepare("SELECT 1 FROM statuses WHERE agent = ?").get(to);
+      if (old && !mine) {
+        this.db
+          .prepare("INSERT INTO statuses (agent, summary, updated_at, seq) VALUES (?, ?, ?, ?)")
+          .run(to, old.summary, old.updated_at, old.seq);
+      }
+      this.setCursor(to, Math.max(this.getCursor(from), this.getCursor(to)));
+      if (threadIds.length > 0) {
+        this.db
+          .prepare("UPDATE threads SET from_agent = ? WHERE from_agent = ? AND id IN (SELECT value FROM json_each(?))")
+          .run(to, from, JSON.stringify(threadIds));
+      }
+    });
+  }
+
   // --- retention ------------------------------------------------------------
 
   /** Delete old statuses and threads (see RETENTION). Returns how many rows went. */
