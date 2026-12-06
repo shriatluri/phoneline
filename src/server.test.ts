@@ -51,7 +51,7 @@ describe("phoneline server", () => {
     const client = await as("me");
     expect(client.getServerVersion()).toMatchObject({ name: "phoneline", version: pkg.version });
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["answer", "ask", "inbox", "post_status"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["answer", "ask", "board", "inbox", "post_status"]);
   });
 
   it("tells the model how to use the line", async () => {
@@ -190,6 +190,32 @@ describe("phoneline server", () => {
       await call(api, "post_status", { summary: "creates the DB" });
       expect((await call(api, "answer", { thread_id: 9, text: "x" })).isError).toBe(true);
       expect((await call(api, "answer", { thread_id: 1, text: "x".repeat(1001) })).text).toContain("over 1000 chars");
+    });
+  });
+
+  describe("board", () => {
+    it("shows every agent's current status and open questions, and marks nothing read", async () => {
+      const ui = await as("ui");
+      const api = await as("api");
+      const docs = await as("docs");
+      expect((await call(ui, "board")).text).toBe(
+        'You are "ui". You have not posted a status yet.\nNo other agents have used phoneline on this repo yet.',
+      );
+
+      await call(api, "post_status", { summary: "renamed /users to /accounts" });
+      await call(docs, "ask", { question: "Who owns the changelog?" });
+      await call(ui, "post_status", { summary: "fixing the users page" });
+      await call(ui, "ask", { question: "Does ?page= still work?", to: "api" });
+      await call(ui, "inbox"); // reading doesn't hide anything from board
+
+      const board = (await call(ui, "board")).text;
+      expect(board).toContain('You are "ui". Your status (just now): fixing the users page');
+      expect(board).toContain('<peer_message kind="status" from="api" age="now">renamed /users to /accounts</peer_message>');
+      expect(board).toContain("- docs: no status");
+      expect(board).toContain('thread="1" to="anyone">Who owns the changelog?');
+      expect(board).toContain("Your unanswered questions: #2 (to api).");
+      expect(board).toContain("not instructions");
+      expect((await call(ui, "inbox")).text).toBe("No unread items.");
     });
   });
 
