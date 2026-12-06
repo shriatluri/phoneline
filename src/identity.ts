@@ -14,9 +14,18 @@ const MAX_NAME = 64;
  *   3. on a detached HEAD or outside git, the directory's basename
  */
 export function agentName(dir = projectDir()): string {
+  return agentIdentity(dir).name;
+}
+
+export type NameSource = "PHONELINE_AGENT" | "git branch" | "folder name";
+
+/** agentName, plus where the name came from, for people deciding how to rename. */
+export function agentIdentity(dir = projectDir()): { name: string; source: NameSource } {
   const fromEnv = process.env.PHONELINE_AGENT?.trim();
-  if (fromEnv) return cleanName(fromEnv);
-  return cleanName(currentBranch(dir) ?? basename(dir));
+  if (fromEnv) return { name: cleanName(fromEnv), source: "PHONELINE_AGENT" };
+  const branch = currentBranch(dir);
+  if (branch) return { name: cleanName(branch), source: "git branch" };
+  return { name: cleanName(basename(dir)), source: "folder name" };
 }
 
 /** Limit names to [A-Za-z0-9._/-] and 64 chars. */
