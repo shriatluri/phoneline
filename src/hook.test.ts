@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmodSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { hookContext, notedPath, runHook, unreadHint } from "./hook.js";
 import { setOn } from "./state.js";
 import { Store } from "./store.js";
@@ -94,6 +94,14 @@ describe("hookContext", () => {
     store.setStatus("api", "renamed /users");
     expect(hookContext({}, dbPath, "me")).toBeUndefined();
     expect(hookContext({ hook_event_name: "Stop" }, dbPath, "me")).toBeUndefined();
+  });
+
+  it("ignores a stale record from a database that was recreated", () => {
+    store.setStatus("api", "renamed /users");
+    mkdirSync(dirname(notedPath(dbPath, "me")), { recursive: true });
+    writeFileSync(notedPath(dbPath, "me"), "999"); // ahead of this DB's counter
+    expect(hookContext(tool, dbPath, "me")).toBe("phoneline: 1 unread. Call inbox.");
+    expect(hookContext(tool, dbPath, "me")).toBeUndefined();
   });
 
   it("stays quiet after phoneline's own tools", () => {

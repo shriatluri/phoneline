@@ -26,15 +26,19 @@ export interface HookInput {
   tool_name?: string;
 }
 
-/** What is unread for `me`: the hint to show, if any, and the newest unread seq. */
-export function unreadState(dbPath: string, me: string, now = Date.now()): { hint?: string; latest: number } {
+/**
+ * What is unread for `me`: the hint to show, if any, the newest unread seq,
+ * and the DB's current seq.
+ */
+export function unreadState(dbPath: string, me: string, now = Date.now()): { hint?: string; latest: number; seq: number } {
   const db = new Database(dbPath, { readonly: true, fileMustExist: true });
   try {
+    const seq = (db.prepare("SELECT value FROM meta WHERE key = 'seq'").get() as { value: number }).value;
     const { total, questionsForMe, latest } = countUnread(db, me, readCursor(db, me), now);
-    if (total === 0) return { latest: 0 };
+    if (total === 0) return { latest: 0, seq };
     const questions =
       questionsForMe > 0 ? ` (${questionsForMe} question${questionsForMe === 1 ? "" : "s"} for you)` : "";
-    return { hint: `phoneline: ${total} unread${questions}. Call inbox.`, latest };
+    return { hint: `phoneline: ${total} unread${questions}. Call inbox.`, latest, seq };
   } finally {
     db.close();
   }
@@ -78,10 +82,12 @@ export function hookContext(input: HookInput, dbPath: string, me: string, now = 
   // The agent is talking to phoneline right now; it doesn't need a nudge.
   if (event === "PostToolUse" && input.tool_name?.startsWith("mcp__phoneline__")) return undefined;
 
-  const { hint, latest } = unreadState(dbPath, me, now);
+  const { hint, latest, seq } = unreadState(dbPath, me, now);
   if (!hint) return undefined;
   const noted = notedPath(dbPath, me);
-  if (event === "PostToolUse" && latest <= readNoted(noted)) return undefined;
+  // A record ahead of the DB's counter is from a DB that was since recreated.
+  const lastReported = readNoted(noted);
+  if (event === "PostToolUse" && lastReported <= seq && latest <= lastReported) return undefined;
   writeNoted(noted, latest);
   return hint;
 }
