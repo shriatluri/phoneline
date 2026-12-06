@@ -131,9 +131,18 @@ describe("Store", () => {
     expect(top("where do DB migrations live")).toBe(ids[2]);
     expect(top("running e2e tests on my machine")).toBe(ids[3]);
     expect(top("who is responsible for the auth middleware")).toBe(ids[4]);
-    expect(store.searchThreads("port zod migrations tests")).toHaveLength(3); // 4 match; capped at 3
+    // Sharing one term with each earlier question isn't enough to call it a duplicate.
+    expect(store.searchThreads("port zod migrations tests")).toEqual([]);
     expect(store.searchThreads("what is the")).toEqual([]); // only stopwords
     expect(store.searchThreads("kubernetes")).toEqual([]);
+  });
+
+  it("doesn't call a question a duplicate for sharing one common word", () => {
+    const base = store.createThread("ui", "Where is the api base URL configured?");
+    expect(store.searchThreads("Does the api return 404 for deleted accounts?")).toEqual([]);
+    expect(store.searchThreads("Where is the API base url set?").map((t) => t.id)).toEqual([base.id]);
+    for (let i = 0; i < 4; i++) store.createThread("ui", "Where is the api base URL configured?");
+    expect(store.searchThreads("api base url configured")).toHaveLength(3); // capped
   });
 
   it("round-trips read cursors", () => {

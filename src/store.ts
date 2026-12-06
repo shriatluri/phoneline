@@ -119,16 +119,29 @@ const STOPWORDS = new Set(
   ).split(" "),
 );
 
+/** The words of `text` worth searching on: lowercased, no stopwords, no repeats. */
+export function searchTerms(text: string): string[] {
+  return [
+    ...new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((t) => t.length > 1 && !STOPWORDS.has(t))),
+  ];
+}
+
 /**
  * Turn free text into an FTS5 query: drop stopwords, quote each remaining
  * term, OR them together. Returns undefined when nothing is left to search.
  */
 export function ftsQuery(text: string): string | undefined {
-  const terms = new Set(
-    (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((t) => t.length > 1 && !STOPWORDS.has(t)),
-  );
-  return terms.size ? [...terms].map((t) => `"${t}"`).join(" OR ") : undefined;
+  const terms = searchTerms(text);
+  return terms.length ? terms.map((t) => `"${t}"`).join(" OR ") : undefined;
 }
+
+/**
+ * How much of two questions must overlap for ask to call them duplicates.
+ * One shared word is common within a repo ("api", "auth"), so it only counts
+ * when it is a real share of both questions: at least a third of the new
+ * question's terms, and a quarter of the earlier one's.
+ */
+export const DUPLICATE_OVERLAP = { ofNew: 1 / 3, ofEarlier: 1 / 4 };
 
 /** The directory Claude Code was started in; the server and hook both resolve from here. */
 export function projectDir(): string {
@@ -310,22 +323,43 @@ export class Store {
   }
 
   /**
-   * Up to `limit` threads whose questions best match `text`, best first by
-   * bm25. There is no score cutoff: bm25 scores shift with the corpus, so the
-   * caller (ultimately the model) judges whether a match is a real duplicate.
+   * Up to `limit` earlier threads that likely ask the same thing as `text`,
+   * best first by bm25. A thread must share enough terms with `text` (see
+   * DUPLICATE_OVERLAP), counted through the FTS index so stemming applies:
+   * "listening" matches "listen". bm25 alone has no stable cutoff, since its
+   * scores shift with the corpus.
    */
   searchThreads(text: string, limit = 3): Thread[] {
-    const query = ftsQuery(text);
-    if (!query) return [];
-    return this.db
+    const terms = searchTerms(text);
+    if (terms.length === 0) return [];
+    const candidates = this.db
       .prepare(
         `SELECT threads.* FROM threads_fts
            JOIN threads ON threads.id = threads_fts.rowid
           WHERE threads_fts MATCH ?
           ORDER BY bm25(threads_fts)
-          LIMIT ?`,
+          LIMIT 20`,
       )
-      .all(query, limit) as Thread[];
+      .all(ftsQuery(text)) as Thread[];
+    if (candidates.length === 0) return [];
+
+    const shared = new Map<number, number>();
+    const matching = this.db.prepare(
+      "SELECT rowid AS id FROM threads_fts WHERE threads_fts MATCH ? AND rowid IN (SELECT value FROM json_each(?))",
+    );
+    const ids = JSON.stringify(candidates.map((t) => t.id));
+    for (const term of terms) {
+      for (const { id } of matching.all(`"${term}"`, ids) as { id: number }[]) {
+        shared.set(id, (shared.get(id) ?? 0) + 1);
+      }
+    }
+    return candidates
+      .filter((t) => {
+        const n = shared.get(t.id) ?? 0;
+        const earlier = Math.max(1, searchTerms(t.question).length);
+        return n / terms.length >= DUPLICATE_OVERLAP.ofNew && n / earlier >= DUPLICATE_OVERLAP.ofEarlier;
+      })
+      .slice(0, limit);
   }
 
   getThread(id: number): Thread | undefined {
