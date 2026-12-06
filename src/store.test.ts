@@ -145,6 +145,11 @@ describe("Store", () => {
     expect(store.searchThreads("api base url configured")).toHaveLength(3); // capped
   });
 
+  it("refuses a DB written by a newer phoneline", () => {
+    store.db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(SCHEMA_VERSION + 1);
+    expect(() => new Store(dbPath)).toThrow(/newer phoneline/);
+  });
+
   it("round-trips read cursors", () => {
     expect(store.getCursor("alice")).toBe(0);
     store.setStatus("bob", "hello");

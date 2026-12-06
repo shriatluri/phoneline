@@ -213,6 +213,14 @@ export class Store {
     // terminals start at once. Retry briefly.
     retryBusy(() => this.db.pragma("journal_mode = WAL"));
     this.write(() => this.db.exec(SCHEMA));
+    const version = this.schemaVersion();
+    if (version > SCHEMA_VERSION) {
+      this.db.close();
+      throw new Error(
+        `${path} was written by a newer phoneline (schema ${version}; this one reads ${SCHEMA_VERSION}). ` +
+          "Update with `npm install -g phoneline@latest`, then run `phoneline init`.",
+      );
+    }
   }
 
   close(): void {
