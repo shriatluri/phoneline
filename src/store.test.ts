@@ -145,6 +145,11 @@ describe("Store", () => {
     expect(store.searchThreads("api base url configured")).toHaveLength(3); // capped
   });
 
+  it("counts a word and its variants once", () => {
+    store.createThread("ui", "Where are unit test fixtures stored for the payment service integration?");
+    expect(store.searchThreads("testing tests setup")).toEqual([]);
+  });
+
   it("moves an agent's status, cursor and questions to its new name, and retires the old one", () => {
     store.registerAgent("main", 1, 42);
     store.setStatus("main", "refactoring auth");

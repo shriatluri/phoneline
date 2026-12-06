@@ -127,11 +127,18 @@ const STOPWORDS = new Set(
   ).split(" "),
 );
 
-/** The words of `text` worth searching on: lowercased, no stopwords, no repeats. */
+/** A rough stem, so "test", "tests" and "testing" count as one term. FTS still matches with porter. */
+function roughStem(term: string): string {
+  return term.length > 4 ? term.replace(/(ing|ed|es|s)$/, "") : term;
+}
+
+/** The words of `text` worth searching on: lowercased, no stopwords, one per rough stem. */
 export function searchTerms(text: string): string[] {
-  return [
-    ...new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((t) => t.length > 1 && !STOPWORDS.has(t))),
-  ];
+  const byStem = new Map<string, string>();
+  for (const t of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
+    if (t.length > 1 && !STOPWORDS.has(t) && !byStem.has(roughStem(t))) byStem.set(roughStem(t), t);
+  }
+  return [...byStem.values()];
 }
 
 /**
@@ -150,6 +157,9 @@ export function ftsQuery(text: string): string | undefined {
  * question's terms, and a quarter of the earlier one's.
  */
 export const DUPLICATE_OVERLAP = { ofNew: 1 / 3, ofEarlier: 1 / 4 };
+
+/** How many bm25-ranked candidates the overlap check looks at. */
+const DUPLICATE_CANDIDATES = 20;
 
 /** The directory Claude Code was started in; the server and hook both resolve from here. */
 export function projectDir(): string {
@@ -360,9 +370,9 @@ export class Store {
            JOIN threads ON threads.id = threads_fts.rowid
           WHERE threads_fts MATCH ?
           ORDER BY bm25(threads_fts)
-          LIMIT 20`,
+          LIMIT ?`,
       )
-      .all(ftsQuery(text)) as Thread[];
+      .all(ftsQuery(text), DUPLICATE_CANDIDATES) as Thread[];
     if (candidates.length === 0) return [];
 
     const shared = new Map<number, number>();
