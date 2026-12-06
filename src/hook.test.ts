@@ -90,6 +90,12 @@ describe("hookContext", () => {
     expect(hookContext(tool, dbPath, "me")).toBeUndefined(); // the prompt hint covered it
   });
 
+  it("stays quiet when it can't tell which event it is", () => {
+    store.setStatus("api", "renamed /users");
+    expect(hookContext({}, dbPath, "me")).toBeUndefined();
+    expect(hookContext({ hook_event_name: "Stop" }, dbPath, "me")).toBeUndefined();
+  });
+
   it("stays quiet after phoneline's own tools", () => {
     store.setStatus("api", "renamed /users");
     expect(hookContext({ ...tool, tool_name: "mcp__phoneline__post_status" }, dbPath, "me")).toBeUndefined();

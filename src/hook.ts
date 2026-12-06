@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { isatty } from "node:tty";
 import { fileURLToPath } from "node:url";
 import { agentName } from "./identity.js";
+import { HOOK_EVENTS } from "./settings.js";
 import { isOn } from "./state.js";
 import { defaultDbPath, repoKey, repoRoot } from "./store.js";
 import { countUnread, readCursor } from "./unread.js";
@@ -66,9 +67,14 @@ function writeNoted(path: string, seq: number): void {
   }
 }
 
-/** The context to add for this hook event, or undefined to stay silent. */
+/**
+ * The context to add for this hook event, or undefined to stay silent. An
+ * input without a known event (unparsable stdin, say) stays silent too,
+ * rather than guessing which kind of hint fits.
+ */
 export function hookContext(input: HookInput, dbPath: string, me: string, now = Date.now()): string | undefined {
-  const event = input.hook_event_name ?? "UserPromptSubmit";
+  const event = input.hook_event_name;
+  if (!(HOOK_EVENTS as readonly (string | undefined)[]).includes(event)) return undefined;
   // The agent is talking to phoneline right now; it doesn't need a nudge.
   if (event === "PostToolUse" && input.tool_name?.startsWith("mcp__phoneline__")) return undefined;
 
@@ -98,7 +104,7 @@ export function runHook(input: HookInput = readInput()): void {
     if (!isOn(repoKey(root))) return;
     const context = hookContext(input, defaultDbPath(undefined, root), agentName());
     if (context) {
-      const hookEventName = input.hook_event_name ?? "UserPromptSubmit";
+      const hookEventName = input.hook_event_name;
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: context } }));
     }
   } catch {
