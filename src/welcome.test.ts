@@ -25,9 +25,11 @@ describe("welcome", () => {
 });
 
 describe("defaultCommand", () => {
-  it("welcomes a person at a terminal and serves an MCP client", () => {
+  it("welcomes a new user, shows status once set up, and serves an MCP client", () => {
     expect(defaultCommand(true)).toBe("welcome");
+    expect(defaultCommand(true, true)).toBe("status");
     expect(defaultCommand(false)).toBe("serve");
+    expect(defaultCommand(false, true)).toBe("serve");
   });
 });
 

@@ -61,11 +61,13 @@ export function welcome(version: string, s: Style = plain): string {
 }
 
 /**
- * With no command, a person at a terminal gets the welcome screen; anything
- * else (an MCP client piping stdio) gets the server, as before.
+ * With no command, a person at a terminal gets the line's status once
+ * phoneline is set up, and the welcome screen before that; anything else (an
+ * MCP client piping stdio) gets the server.
  */
-export function defaultCommand(stdinIsTTY: boolean): string {
-  return stdinIsTTY ? "welcome" : "serve";
+export function defaultCommand(stdinIsTTY: boolean, setUp = false): string {
+  if (!stdinIsTTY) return "serve";
+  return setUp ? "status" : "welcome";
 }
 
 /**
