@@ -64,6 +64,11 @@ describe("settings", () => {
     expect(user.hooks?.UserPromptSubmit).toHaveLength(1); // input not mutated
   });
 
+  it("leaves hooks on other events alone, even ones that look like ours", () => {
+    const user: Settings = { hooks: { Stop: [{ hooks: [{ type: "command", command: "node ~/bin/phoneline-notify/hook.js" }] }] } };
+    expect(withoutHook(withHook(user, ours)).settings).toEqual(user);
+  });
+
   it("removes only our entry from a shared group", () => {
     const shared: Settings = {
       hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: "date" }, { type: "command", command: ours }] }] },

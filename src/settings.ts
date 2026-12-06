@@ -41,7 +41,10 @@ export function withoutHook(settings: Settings, hookPath?: string): { settings: 
   let removed = 0;
   const hooks = { ...settings.hooks };
 
-  for (const [event, groups] of Object.entries(hooks)) {
+  // Only the events phoneline writes to, so a user's own hook elsewhere that
+  // happens to match isPhonelineHook's fallback is never touched.
+  for (const event of HOOK_EVENTS) {
+    const groups = hooks[event];
     if (!Array.isArray(groups)) continue;
     const kept: HookGroup[] = [];
     for (const group of groups as HookGroup[]) {
