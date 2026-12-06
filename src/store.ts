@@ -2,8 +2,8 @@ import Database from "better-sqlite3";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { phonelineHome } from "./state.js";
 
 export const SCHEMA_VERSION = 1;
 
@@ -175,8 +175,8 @@ export function repoKey(root: string): string {
 }
 
 /** PHONELINE_DB wins; otherwise ~/.phoneline/<repo-key>.db */
-export function defaultDbPath(cwd = projectDir()): string {
-  return process.env.PHONELINE_DB || join(homedir(), ".phoneline", `${repoKey(repoRoot(cwd))}.db`);
+export function defaultDbPath(cwd = projectDir(), root = repoRoot(cwd)): string {
+  return process.env.PHONELINE_DB || join(phonelineHome(), `${repoKey(root)}.db`);
 }
 
 /**
