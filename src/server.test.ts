@@ -219,6 +219,56 @@ describe("phoneline server", () => {
     });
   });
 
+  describe("branch switch", () => {
+    it("carries my status and questions to my new name, so I don't see myself as a peer", async () => {
+      let name = "main";
+      const me = await as("main", { agent: () => name, pid: 42 });
+      const api = await as("api");
+      await call(me, "post_status", { summary: "reviewing" });
+      await call(me, "ask", { question: "Which port does the API use?", to: "api" });
+
+      name = "feature";
+      expect((await call(me, "inbox")).text).toBe("No unread items.");
+      await call(api, "answer", { thread_id: 1, text: "3000" });
+      const inbox = (await call(me, "inbox")).text;
+      expect(inbox).toContain("Your question #1");
+      expect(inbox).not.toContain("reviewing");
+
+      const store = new Store(dbPath);
+      expect(store.getStatuses().map((st) => st.agent)).toEqual(["feature"]);
+      store.close();
+    });
+
+    it("survives switching back and forth, even when only board is called", async () => {
+      let name = "a";
+      const me = await as("a", { agent: () => name, pid: 42 });
+      await call(me, "post_status", { summary: "my status" });
+      name = "b";
+      await call(me, "board");
+      name = "a";
+      const board = (await call(me, "board")).text;
+      expect(board).toContain("Your status (just now): my status");
+      expect(board).toContain("No other agents have used phoneline on this repo yet.");
+    });
+
+    it("leaves the old name alone when another session took it over", async () => {
+      let name = "main";
+      const me = await as("main", { agent: () => name, pid: 42 });
+      await call(me, "post_status", { summary: "mine" });
+      const other = await as("main", { pid: 43 });
+      await call(other, "post_status", { summary: "theirs" });
+
+      name = "feature";
+      await call(me, "post_status", { summary: "moved on" });
+      const store = new Store(dbPath);
+      expect(store.getStatuses().map((st) => [st.agent, st.summary])).toEqual([
+        ["main", "theirs"],
+        ["feature", "moved on"],
+      ]);
+      store.close();
+    });
+  });
+
   describe("pruneOnStart", () => {
     it("prunes an existing DB and leaves a missing one missing", () => {
       pruneOnStart(dbPath);
