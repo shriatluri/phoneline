@@ -81,11 +81,12 @@ describe("unread", () => {
     store.createThread("api", "for me", "me", now);
     store.createThread("ui", "for anyone", null, now);
     store.createThread("ui", "for someone else", "api", now);
-    expect(countUnread(store.db, "me", 0, now)).toEqual({ total: 3, questionsForMe: 1 });
+    const items = unreadItems(store.db, "me", 0, now);
+    expect(items).toHaveLength(3);
+    expect(countUnread(store.db, "me", 0, now)).toEqual({ total: 3, questionsForMe: 1, latest: items[2].seq });
     // A new agent sees the status and the question for anyone.
-    expect(countUnread(store.db, "nobody-yet", 0, now)).toEqual({ total: 2, questionsForMe: 0 });
-    expect(unreadItems(store.db, "me", 0, now)).toHaveLength(3);
-    expect(countUnread(store.db, "me", store.currentSeq(), now)).toEqual({ total: 0, questionsForMe: 0 });
+    expect(countUnread(store.db, "nobody-yet", 0, now)).toMatchObject({ total: 2, questionsForMe: 0 });
+    expect(countUnread(store.db, "me", store.currentSeq(), now)).toEqual({ total: 0, questionsForMe: 0, latest: 0 });
   });
 
   it("reads cursors, defaulting to 0", () => {
