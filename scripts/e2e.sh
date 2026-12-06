@@ -27,7 +27,7 @@ cat > "$WORK/mcp.json" <<JSON
 {"mcpServers":{"phoneline":{"command":"$NODE","args":["$ROOT/dist/cli.js","serve"]}}}
 JSON
 cat > "$WORK/settings.json" <<JSON
-{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"\"$NODE\" \"$ROOT/dist/hook.js\"","timeout":5}]}]}}
+{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"\"$NODE\" \"$ROOT/dist/hook.js\"","timeout":5}]}],"PostToolUse":[{"hooks":[{"type":"command","command":"\"$NODE\" \"$ROOT/dist/hook.js\"","timeout":5}]}]}}
 JSON
 
 step() { # step <agent> <prompt>
@@ -35,7 +35,7 @@ step() { # step <agent> <prompt>
   echo "━━━ [$1] $2"
   (cd "$WORK/$1" && env -u PHONELINE_AGENT -u PHONELINE_DB -u CLAUDE_PROJECT_DIR claude -p "$2" \
     --mcp-config "$WORK/mcp.json" --strict-mcp-config --settings "$WORK/settings.json" \
-    --allowedTools mcp__phoneline__post_status mcp__phoneline__inbox mcp__phoneline__ask mcp__phoneline__answer \
+    --allowedTools mcp__phoneline__post_status mcp__phoneline__inbox mcp__phoneline__board mcp__phoneline__ask mcp__phoneline__answer \
     < /dev/null 2>&1) | sed 's/^/    /'
 }
 
