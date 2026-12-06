@@ -2,7 +2,7 @@ import { McpServer, type RegisteredTool } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createRequire } from "node:module";
 import * as z from "zod/v4";
-import { PEER_NOTICE, fitToBudget, formatAge, formatBoard, formatCandidate, peerMessage } from "./format.js";
+import { PEER_NOTICE, ago, fitToBudget, formatBoard, formatCandidate, peerMessage } from "./format.js";
 import { agentName, cleanName } from "./identity.js";
 import { INSTRUCTIONS } from "./instructions.js";
 import { Session } from "./session.js";
@@ -243,11 +243,10 @@ export function createServer(opts: ServerOptions = {}): McpServer {
 
       const { thread, won } = result;
       if (won) return text(`Answered thread #${thread_id}. The asker will see it in their inbox.`);
-      const age = formatAge(at - (thread.answered_at ?? at));
       return text(
         [
           `Not saved: thread #${thread_id} was already answered by ${thread.answered_by} ` +
-            `${age === "now" ? "just now" : `${age} ago`}. The first answer wins; if theirs is wrong, ` +
+            `${ago(at - (thread.answered_at ?? at))}. The first answer wins; if theirs is wrong, ` +
             "tell the asker, or the asker can re-ask with force: true.",
           PEER_NOTICE,
           peerMessage({ kind: "answer", from: thread.answered_by ?? undefined, thread: thread.id }, thread.answer ?? ""),
