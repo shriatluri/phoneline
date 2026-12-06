@@ -127,7 +127,7 @@ export function runInit(opts: InitOptions = {}): number {
       "",
       "Restart any open Claude Code sessions to pick it up.",
       `This uses Node ${process.versions.node} at ${nodePath}. If you switch Node major versions, run \`phoneline init\` again.`,
-      "Give two terminals on the same branch different names with PHONELINE_AGENT, or use a git worktree each.",
+      "Each agent is named after its git branch. Start two terminals on one branch as `phoneline join <name>`.",
     ].join("\n"),
   );
   return 0;

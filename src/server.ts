@@ -125,7 +125,8 @@ export function createServer(opts: ServerOptions = {}): McpServer {
         if (other !== undefined) {
           out.push(
             `Warning: another live session (pid ${other}) is also acting as "${me}", so you share one ` +
-              "inbox and may miss items. Start Claude with PHONELINE_AGENT set to a unique name, or use a git worktree.",
+              "inbox and may miss items. Tell the user to start each terminal under its own name with " +
+              "`phoneline join <name>`, or to give each agent its own git worktree.",
           );
         }
         if (kept.length === 0) {
