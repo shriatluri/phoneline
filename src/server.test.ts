@@ -3,6 +3,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { INSTRUCTIONS } from "./instructions.js";
 import { type ServerOptions, createServer, pruneOnStart } from "./server.js";
 import { Store } from "./store.js";
 
@@ -51,6 +52,14 @@ describe("phoneline server", () => {
     expect(client.getServerVersion()).toMatchObject({ name: "phoneline", version: pkg.version });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(["answer", "ask", "inbox", "post_status"]);
+  });
+
+  it("tells the model how to use the line", async () => {
+    const client = await as("me");
+    const instructions = client.getInstructions() ?? "";
+    expect(instructions).toBe(INSTRUCTIONS);
+    expect(instructions).toContain("post_status when you start or switch tasks");
+    expect(instructions.length).toBeLessThan(4096); // Claude Code's cut-off
   });
 
   it("does not create the DB just by starting", async () => {

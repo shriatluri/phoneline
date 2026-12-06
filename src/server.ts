@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import * as z from "zod/v4";
 import { PEER_NOTICE, fitToBudget, formatAge, formatCandidate, peerMessage } from "./format.js";
 import { agentName, cleanName } from "./identity.js";
+import { INSTRUCTIONS } from "./instructions.js";
 import { Store, defaultDbPath, openStore } from "./store.js";
 import { readCursor, unreadItems } from "./unread.js";
 
@@ -56,7 +57,10 @@ export function createServer(opts: ServerOptions = {}): McpServer {
     return prev != null && prev !== pid && isAlive(prev) ? prev : undefined;
   };
 
-  const server = new McpServer({ name: "phoneline", version: VERSION }, { capabilities: { tools: {} } });
+  const server = new McpServer(
+    { name: "phoneline", version: VERSION },
+    { capabilities: { tools: {} }, instructions: INSTRUCTIONS },
+  );
 
   server.registerTool(
     "post_status",
