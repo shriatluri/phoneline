@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INSTRUCTIONS } from "./instructions.js";
-import { type ServerOptions, createServer, pruneOnStart } from "./server.js";
+import { PRUNE_EVERY_MS, type ServerOptions, createServer, pruneOnStart } from "./server.js";
 import { Store } from "./store.js";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -296,6 +296,36 @@ describe("phoneline server", () => {
         ["feature", "moved on"],
       ]);
       store.close();
+    });
+  });
+
+  describe("pruning while running", () => {
+    it("prunes expired rows as it writes, at most once an hour", async () => {
+      const day = 24 * 60 * 60 * 1000;
+      let t = Date.now();
+      const seed = new Store(dbPath);
+      seed.setStatus("old", "stale", t - 8 * day);
+      seed.close();
+      const me = await as("me", { now: () => t });
+      const agents = () => {
+        const s = new Store(dbPath);
+        const names = s.getStatuses().map((st) => st.agent);
+        s.close();
+        return names;
+      };
+
+      await call(me, "post_status", { summary: "first write prunes" });
+      expect(agents()).toEqual(["me"]);
+
+      const later = new Store(dbPath);
+      later.setStatus("older", "stale", t - 8 * day);
+      later.close();
+      await call(me, "post_status", { summary: "within the hour" });
+      expect(agents()).toContain("older");
+
+      t += PRUNE_EVERY_MS;
+      await call(me, "post_status", { summary: "an hour later" });
+      expect(agents()).toEqual(["me"]);
     });
   });
 

@@ -15,6 +15,9 @@ export const VERSION: string = createRequire(import.meta.url)("../package.json")
 
 export const LIMITS = { status: 280, question: 500, answer: 1000 };
 
+/** A running server also prunes, at most this often, so a week-long session doesn't keep stale rows. */
+export const PRUNE_EVERY_MS = 60 * 60 * 1000;
+
 export interface ServerOptions {
   /** DB file; defaults to the repo's DB under ~/.phoneline. */
   dbPath?: string;
@@ -43,8 +46,17 @@ export function createServer(opts: ServerOptions = {}): McpServer {
   // The DB is created on the first write, so a repo that never uses
   // phoneline gets no file. Reads before then see an empty DB.
   let store: Store | undefined;
+  let lastPrune = 0;
   const existingStore = () => (store ??= openStore(dbPath));
-  const writableStore = () => (store ??= openStore(dbPath, { create: true })!);
+  const writableStore = () => {
+    store ??= openStore(dbPath, { create: true })!;
+    const at = now();
+    if (at - lastPrune >= PRUNE_EVERY_MS) {
+      lastPrune = at;
+      store.prune(at);
+    }
+    return store;
+  };
 
   const server = new McpServer(
     { name: "phoneline", version: VERSION },
@@ -268,8 +280,8 @@ export function createServer(opts: ServerOptions = {}): McpServer {
 }
 
 /**
- * Delete expired rows. Runs at server start only, because the hook opens the
- * DB read-only. A missing DB stays missing, and a failure only logs.
+ * Delete expired rows when the server starts. A missing DB stays missing, and
+ * a failure only logs. The running server also prunes hourly as it writes.
  */
 export function pruneOnStart(dbPath = defaultDbPath(), now = Date.now()): void {
   try {
