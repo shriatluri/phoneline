@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { unreadHint } from "./hook.js";
+import { hookContext, notedPath, runHook, unreadHint } from "./hook.js";
+import { setOn } from "./state.js";
 import { Store } from "./store.js";
 
 describe("unreadHint", () => {
@@ -51,5 +52,94 @@ describe("unreadHint", () => {
 
     chmodSync(dbPath, 0o444);
     expect(unreadHint(dbPath, "me")).toBe("phoneline: 1 unread. Call inbox.");
+  });
+});
+
+describe("hookContext", () => {
+  let dir: string;
+  let dbPath: string;
+  let store: Store;
+  const prompt = { hook_event_name: "UserPromptSubmit" };
+  const tool = { hook_event_name: "PostToolUse", tool_name: "Bash" };
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "phoneline-hookctx-"));
+    dbPath = join(dir, "repo.db");
+    store = new Store(dbPath);
+  });
+
+  afterEach(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("after a tool call, reports new items once, then only newer ones", () => {
+    expect(hookContext(tool, dbPath, "me")).toBeUndefined();
+    store.setStatus("api", "renamed /users");
+    expect(hookContext(tool, dbPath, "me")).toBe("phoneline: 1 unread. Call inbox.");
+    expect(hookContext(tool, dbPath, "me")).toBeUndefined(); // already said so
+    store.createThread("api", "ok?", "me");
+    expect(hookContext(tool, dbPath, "me")).toBe("phoneline: 2 unread (1 question for you). Call inbox.");
+    expect(existsSync(notedPath(dbPath, "me"))).toBe(true);
+  });
+
+  it("before a prompt, reports anything unread, every time", () => {
+    store.setStatus("api", "renamed /users");
+    expect(hookContext(prompt, dbPath, "me")).toBe("phoneline: 1 unread. Call inbox.");
+    expect(hookContext(prompt, dbPath, "me")).toBe("phoneline: 1 unread. Call inbox.");
+    expect(hookContext(tool, dbPath, "me")).toBeUndefined(); // the prompt hint covered it
+  });
+
+  it("stays quiet after phoneline's own tools", () => {
+    store.setStatus("api", "renamed /users");
+    expect(hookContext({ ...tool, tool_name: "mcp__phoneline__post_status" }, dbPath, "me")).toBeUndefined();
+  });
+
+  it("tracks each agent separately, including names with slashes", () => {
+    store.setStatus("api", "renamed /users");
+    expect(hookContext(tool, dbPath, "feature/ui")).toBeDefined();
+    expect(hookContext(tool, dbPath, "docs")).toBeDefined();
+  });
+});
+
+describe("runHook", () => {
+  let dir: string;
+  const env = { ...process.env };
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "phoneline-run-"));
+    process.env.PHONELINE_HOME = dir;
+    process.env.PHONELINE_DB = join(dir, "repo.db");
+    process.env.PHONELINE_AGENT = "me";
+  });
+
+  afterEach(() => {
+    process.env = { ...env };
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const output = () => {
+    let out = "";
+    const write = process.stdout.write;
+    process.stdout.write = ((chunk: string) => ((out += chunk), true)) as typeof process.stdout.write;
+    try {
+      runHook({ hook_event_name: "PostToolUse", tool_name: "Edit" });
+    } finally {
+      process.stdout.write = write;
+    }
+    return out;
+  };
+
+  it("adds context for the event it ran on, and nothing while phoneline is off", () => {
+    const store = new Store(process.env.PHONELINE_DB!);
+    store.setStatus("api", "busy");
+    store.close();
+
+    setOn(false);
+    expect(output()).toBe("");
+    setOn(true);
+    expect(JSON.parse(output())).toEqual({
+      hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "phoneline: 1 unread. Call inbox." },
+    });
   });
 });

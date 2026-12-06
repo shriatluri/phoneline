@@ -1,38 +1,101 @@
 import Database from "better-sqlite3";
-import { realpathSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentName } from "./identity.js";
-import { defaultDbPath } from "./store.js";
+import { isOn } from "./state.js";
+import { defaultDbPath, repoKey, repoRoot } from "./store.js";
 import { countUnread, readCursor } from "./unread.js";
 
-// The UserPromptSubmit hook. It runs before every prompt in every repo, so it
-// must be fast and must never get in the way:
+// The hook, registered for UserPromptSubmit and PostToolUse. It runs before
+// every prompt and after every tool call, in every repo, so it must be fast
+// and must never get in the way:
 //   - it imports better-sqlite3 and the shared unread predicate, not the MCP SDK
 //   - it opens the DB read-only, and only if the file already exists
 //   - it prints counts only, never peer text or agent names
 //   - it always exits 0 and prints nothing on any error (exit 2 would block the prompt)
+//
+// Before a prompt it reports anything unread. After a tool call it reports
+// only items newer than the last ones it reported, so an agent mid-task hears
+// about a peer's change once, not after every tool call.
 
-/** The one-line hint for `me`, or undefined when there is nothing unread. */
-export function unreadHint(dbPath: string, me: string, now = Date.now()): string | undefined {
+export interface HookInput {
+  hook_event_name?: string;
+  tool_name?: string;
+}
+
+/** What is unread for `me`: the hint to show, if any, and the newest unread seq. */
+export function unreadState(dbPath: string, me: string, now = Date.now()): { hint?: string; latest: number } {
   const db = new Database(dbPath, { readonly: true, fileMustExist: true });
   try {
-    const { total, questionsForMe } = countUnread(db, me, readCursor(db, me), now);
-    if (total === 0) return undefined;
+    const { total, questionsForMe, latest } = countUnread(db, me, readCursor(db, me), now);
+    if (total === 0) return { latest: 0 };
     const questions =
       questionsForMe > 0 ? ` (${questionsForMe} question${questionsForMe === 1 ? "" : "s"} for you)` : "";
-    return `phoneline: ${total} unread${questions}. Call inbox.`;
+    return { hint: `phoneline: ${total} unread${questions}. Call inbox.`, latest };
   } finally {
     db.close();
   }
 }
 
-export function runHook(): void {
+/** The one-line hint for `me`, or undefined when there is nothing unread. */
+export function unreadHint(dbPath: string, me: string, now = Date.now()): string | undefined {
+  return unreadState(dbPath, me, now).hint;
+}
+
+/** Where the hook remembers the newest seq it reported to `me`. Kept beside the DB, never in it. */
+export function notedPath(dbPath: string, me: string): string {
+  return join(`${dbPath}-hook`, encodeURIComponent(me));
+}
+
+function readNoted(path: string): number {
   try {
-    const hint = unreadHint(defaultDbPath(), agentName());
-    if (hint) {
-      process.stdout.write(
-        JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: hint } }),
-      );
+    return Number(readFileSync(path, "utf8")) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeNoted(path: string, seq: number): void {
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, String(seq));
+  } catch {
+    // At worst the same items are reported again.
+  }
+}
+
+/** The context to add for this hook event, or undefined to stay silent. */
+export function hookContext(input: HookInput, dbPath: string, me: string, now = Date.now()): string | undefined {
+  const event = input.hook_event_name ?? "UserPromptSubmit";
+  // The agent is talking to phoneline right now; it doesn't need a nudge.
+  if (event === "PostToolUse" && input.tool_name?.startsWith("mcp__phoneline__")) return undefined;
+
+  const { hint, latest } = unreadState(dbPath, me, now);
+  if (!hint) return undefined;
+  const noted = notedPath(dbPath, me);
+  if (event === "PostToolUse" && latest <= readNoted(noted)) return undefined;
+  writeNoted(noted, latest);
+  return hint;
+}
+
+function readInput(): HookInput {
+  if (process.stdin.isTTY) return {};
+  try {
+    return JSON.parse(readFileSync(0, "utf8")) as HookInput;
+  } catch {
+    return {};
+  }
+}
+
+export function runHook(input: HookInput = readInput()): void {
+  try {
+    const root = repoRoot();
+    if (!isOn(repoKey(root))) return;
+    const context = hookContext(input, defaultDbPath(undefined, root), agentName());
+    if (context) {
+      const hookEventName = input.hook_event_name ?? "UserPromptSubmit";
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: context } }));
     }
   } catch {
     // No DB yet, a locked file, anything: stay silent and let the prompt through.
