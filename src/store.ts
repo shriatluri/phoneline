@@ -192,7 +192,7 @@ export function repoKey(root: string): string {
   return `${name}-${hash}`;
 }
 
-/** PHONELINE_DB wins; otherwise ~/.phoneline/<repo-key>.db */
+/** PHONELINE_DB wins; otherwise <PHONELINE_HOME>/<repo-key>.db (see phonelineHome). */
 export function defaultDbPath(cwd = projectDir(), root = repoRoot(cwd)): string {
   return process.env.PHONELINE_DB || join(phonelineHome(), `${repoKey(root)}.db`);
 }

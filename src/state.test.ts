@@ -22,6 +22,14 @@ describe("state", () => {
     expect(readState(join(dir, "bad.json"))).toEqual({});
   });
 
+  it("ignores fields of the wrong type in a hand-edited file", () => {
+    writeFileSync(join(dir, "edited.json"), JSON.stringify({ off: "yes", offRepos: "my-app-1234abcd" }));
+    expect(readState(join(dir, "edited.json"))).toEqual({});
+    writeFileSync(join(dir, "mixed.json"), JSON.stringify({ offRepos: ["app-1", 5] }));
+    expect(readState(join(dir, "mixed.json"))).toEqual({ offRepos: ["app-1"] });
+    expect(isOn("my-app", readState(join(dir, "edited.json")))).toBe(true);
+  });
+
   it("turns off and on everywhere", () => {
     setOn(false, undefined, path);
     expect(isOn("app-1", readState(path))).toBe(false);

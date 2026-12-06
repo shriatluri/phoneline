@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 // Whether phoneline is on: everywhere, or for one repo. `phoneline off` writes
 // this file; the hook reads it before every prompt and tool call, and each
@@ -13,29 +13,35 @@ export interface State {
   offRepos?: string[];
 }
 
-/** ~/.phoneline, or PHONELINE_HOME. Holds the state file and every repo's DB. */
+/** ~/.phoneline, or PHONELINE_HOME (made absolute). Holds the state file and every repo's DB. */
 export function phonelineHome(): string {
-  return process.env.PHONELINE_HOME || join(homedir(), ".phoneline");
+  return process.env.PHONELINE_HOME ? resolve(process.env.PHONELINE_HOME) : join(homedir(), ".phoneline");
 }
 
 export function statePath(): string {
   return join(phonelineHome(), "state.json");
 }
 
-/** A missing or unreadable file means on. */
+/** A missing or unreadable file means on. Fields of the wrong type are ignored. */
 export function readState(path = statePath()): State {
+  let parsed: unknown;
   try {
     if (!existsSync(path)) return {};
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as State) : {};
+    parsed = JSON.parse(readFileSync(path, "utf8"));
   } catch {
     return {};
   }
+  if (typeof parsed !== "object" || parsed === null) return {};
+  const { off, offRepos } = parsed as Record<string, unknown>;
+  const state: State = {};
+  if (off === true) state.off = true;
+  if (Array.isArray(offRepos)) state.offRepos = offRepos.filter((r): r is string => typeof r === "string");
+  return state;
 }
 
 export function writeState(state: State, path = statePath()): void {
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
   renameSync(tmp, path);
 }
