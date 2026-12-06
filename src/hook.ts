@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isatty } from "node:tty";
 import { fileURLToPath } from "node:url";
 import { agentName } from "./identity.js";
 import { isOn } from "./state.js";
@@ -79,8 +80,11 @@ export function hookContext(input: HookInput, dbPath: string, me: string, now = 
   return hint;
 }
 
+// Checking process.stdin.isTTY would put fd 0 into non-blocking mode, and a
+// large PostToolUse payload (a big tool_response) then reads as EAGAIN.
+// isatty() leaves the descriptor alone, so readFileSync gets all of it.
 function readInput(): HookInput {
-  if (process.stdin.isTTY) return {};
+  if (isatty(0)) return {};
   try {
     return JSON.parse(readFileSync(0, "utf8")) as HookInput;
   } catch {
