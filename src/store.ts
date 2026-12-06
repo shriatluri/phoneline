@@ -95,6 +95,14 @@ export interface Status {
   seq: number;
 }
 
+export interface RenameOptions {
+  /** The process making the move; it must be the old name's last owner. */
+  pid: number;
+  /** Questions this process asked under the old name. */
+  threadIds?: number[];
+  now?: number;
+}
+
 export interface Thread {
   id: number;
   from_agent: string;
@@ -397,9 +405,9 @@ export class Store {
     return row?.last_seq ?? 0;
   }
 
-  setCursor(agent: string, lastSeq: number): void {
+  setCursor(agent: string, lastSeq: number, now = Date.now()): void {
     this.write(() => {
-      this.registerAgent(agent);
+      this.registerAgent(agent, now);
       this.db
         .prepare(
           `INSERT INTO read_cursors (agent, last_seq) VALUES (?, ?)
@@ -410,28 +418,46 @@ export class Store {
   }
 
   /**
-   * Carry an agent's state over to a new name, after its branch changed
-   * mid-session: its status, its read position, and the questions it asked
-   * (`threadIds`), so their answers still reach it. Only call this for an
-   * old name that this process was the last to act as.
+   * Carry an agent's state over to a new name after its branch changed
+   * mid-session, but only if process `pid` was the last to act as the old
+   * name, i.e. the old name was this agent. Moves its status (unless the new
+   * name already has a newer one), its read position, the questions it asked
+   * (`threadIds`) and open questions addressed to the old name, then retires
+   * the old name. The check and the move are one transaction. Returns whether
+   * anything moved.
    */
-  renameAgent(from: string, to: string, threadIds: number[], now = Date.now()): void {
-    this.write(() => {
-      this.registerAgent(to, now);
-      const old = this.db.prepare("SELECT * FROM statuses WHERE agent = ?").get(from) as Status | undefined;
+  renameAgent(from: string, to: string, { pid, threadIds = [], now = Date.now() }: RenameOptions): boolean {
+    return this.write(() => {
+      if (from === to || this.getAgent(from)?.server_pid !== pid) return false;
+      this.registerAgent(to, now, pid);
+
+      const statusOf = this.db.prepare("SELECT * FROM statuses WHERE agent = ?");
+      const old = statusOf.get(from) as Status | undefined;
+      const current = statusOf.get(to) as Status | undefined;
       this.db.prepare("DELETE FROM statuses WHERE agent = ?").run(from);
-      const mine = this.db.prepare("SELECT 1 FROM statuses WHERE agent = ?").get(to);
-      if (old && !mine) {
+      if (old && (!current || old.seq > current.seq)) {
         this.db
-          .prepare("INSERT INTO statuses (agent, summary, updated_at, seq) VALUES (?, ?, ?, ?)")
+          .prepare(
+            `INSERT INTO statuses (agent, summary, updated_at, seq) VALUES (?, ?, ?, ?)
+             ON CONFLICT(agent) DO UPDATE SET
+               summary = excluded.summary, updated_at = excluded.updated_at, seq = excluded.seq`,
+          )
           .run(to, old.summary, old.updated_at, old.seq);
       }
-      this.setCursor(to, Math.max(this.getCursor(from), this.getCursor(to)));
-      if (threadIds.length > 0) {
-        this.db
-          .prepare("UPDATE threads SET from_agent = ? WHERE from_agent = ? AND id IN (SELECT value FROM json_each(?))")
-          .run(to, from, JSON.stringify(threadIds));
-      }
+
+      this.setCursor(to, Math.max(this.getCursor(from), this.getCursor(to)), now);
+      this.db.prepare("DELETE FROM read_cursors WHERE agent = ?").run(from);
+      this.db
+        .prepare("UPDATE threads SET from_agent = ? WHERE from_agent = ? AND id IN (SELECT value FROM json_each(?))")
+        .run(to, from, JSON.stringify(threadIds));
+      this.db.prepare("UPDATE threads SET to_agent = ? WHERE to_agent = ? AND answer IS NULL").run(to, from);
+
+      // Retire the old name. Its row stays only while questions asked under
+      // it by other sessions still reference it, and then no process owns it.
+      const asked = this.db.prepare("SELECT 1 FROM threads WHERE from_agent = ?").get(from);
+      if (asked) this.db.prepare("UPDATE agents SET server_pid = NULL WHERE name = ?").run(from);
+      else this.db.prepare("DELETE FROM agents WHERE name = ?").run(from);
+      return true;
     });
   }
 

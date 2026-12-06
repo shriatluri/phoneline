@@ -145,24 +145,43 @@ describe("Store", () => {
     expect(store.searchThreads("api base url configured")).toHaveLength(3); // capped
   });
 
-  it("moves an agent's status, cursor and own questions to its new name", () => {
+  it("moves an agent's status, cursor and questions to its new name, and retires the old one", () => {
+    store.registerAgent("main", 1, 42);
     store.setStatus("main", "refactoring auth");
     const mine = store.createThread("main", "who owns billing?");
-    const theirs = store.createThread("main", "another session's question");
+    const forMe = store.createThread("ui", "is auth done?", "main");
     store.setCursor("main", store.currentSeq());
+    const cursor = store.currentSeq();
 
-    store.renameAgent("main", "feature", [mine.id]);
+    expect(store.renameAgent("main", "feature", { pid: 42, threadIds: [mine.id] })).toBe(true);
     expect(store.getStatuses().map((st) => [st.agent, st.summary])).toEqual([["feature", "refactoring auth"]]);
-    expect(store.getCursor("feature")).toBe(store.getCursor("main"));
+    expect(store.getCursor("feature")).toBe(cursor);
     expect(store.getThread(mine.id)?.from_agent).toBe("feature");
-    expect(store.getThread(theirs.id)?.from_agent).toBe("main");
+    expect(store.getThread(forMe.id)?.to_agent).toBe("feature");
+    expect(store.getAgent("feature")?.server_pid).toBe(42); // so switching back works too
+    expect(store.getAgent("main")).toBeUndefined();
 
-    // A status already under the new name is newer than the old one: keep it.
-    store.setStatus("other", "old");
-    store.setStatus("fresh", "new");
-    store.renameAgent("other", "fresh", []);
-    expect(store.getStatuses().find((st) => st.agent === "fresh")?.summary).toBe("new");
-    expect(store.getStatuses().some((st) => st.agent === "other")).toBe(false);
+    expect(store.renameAgent("feature", "main", { pid: 42 })).toBe(true);
+    expect(store.getStatuses().map((st) => st.agent)).toEqual(["main"]);
+  });
+
+  it("only renames a name this process owns, and keeps the newer status", () => {
+    store.registerAgent("main", 1, 7);
+    store.setStatus("main", "theirs");
+    expect(store.renameAgent("main", "feature", { pid: 42 })).toBe(false);
+    expect(store.getStatuses().map((st) => st.agent)).toEqual(["main"]);
+
+    store.registerAgent("old", 1, 42);
+    store.setStatus("old", "older");
+    store.setStatus("fresh", "newer");
+    store.renameAgent("old", "fresh", { pid: 42 });
+    expect(store.getStatuses().find((st) => st.agent === "fresh")?.summary).toBe("newer");
+
+    // A question another session asked under the old name keeps its row alive, unowned.
+    store.registerAgent("shared", 1, 42);
+    store.createThread("shared", "asked by someone else");
+    store.renameAgent("shared", "mine", { pid: 42 });
+    expect(store.getAgent("shared")?.server_pid).toBeNull();
   });
 
   it("refuses a DB written by a newer phoneline without writing to it", () => {
