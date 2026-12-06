@@ -165,9 +165,11 @@ describe("Store", () => {
     expect(store.getStatuses().some((st) => st.agent === "other")).toBe(false);
   });
 
-  it("refuses a DB written by a newer phoneline", () => {
+  it("refuses a DB written by a newer phoneline without writing to it", () => {
     store.db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(SCHEMA_VERSION + 1);
+    store.db.exec("DROP TRIGGER threads_fts_update"); // as if the newer schema removed it
     expect(() => new Store(dbPath)).toThrow(/newer phoneline/);
+    expect(store.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'threads_fts_update'").get()).toBeUndefined();
   });
 
   it("round-trips read cursors", () => {

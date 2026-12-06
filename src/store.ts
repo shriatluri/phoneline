@@ -207,19 +207,25 @@ export class Store {
     mkdirSync(dirname(path), { recursive: true });
     // timeout = busy_timeout: wait up to 5s for another process's write lock.
     this.db = new Database(path, { timeout: 5000 });
-    this.db.pragma("foreign_keys = ON");
-    // Switching a new file to WAL needs an exclusive lock and can fail with
-    // SQLITE_BUSY without honoring the busy timeout, e.g. when several
-    // terminals start at once. Retry briefly.
-    retryBusy(() => this.db.pragma("journal_mode = WAL"));
-    this.write(() => this.db.exec(SCHEMA));
-    const version = this.schemaVersion();
-    if (version > SCHEMA_VERSION) {
+    try {
+      this.db.pragma("foreign_keys = ON");
+      // Switching a new file to WAL needs an exclusive lock and can fail with
+      // SQLITE_BUSY without honoring the busy timeout, e.g. when several
+      // terminals start at once. Retry briefly.
+      retryBusy(() => this.db.pragma("journal_mode = WAL"));
+      // Check before writing our schema: running it over a newer one could
+      // recreate tables or triggers the newer version dropped.
+      const found = this.storedSchemaVersion();
+      if (found > SCHEMA_VERSION) {
+        throw new Error(
+          `${path} was written by a newer phoneline (schema ${found}; this one reads ${SCHEMA_VERSION}). ` +
+            "Update with `npm install -g phoneline@latest`, then run `phoneline init`.",
+        );
+      }
+      this.write(() => this.db.exec(SCHEMA));
+    } catch (err) {
       this.db.close();
-      throw new Error(
-        `${path} was written by a newer phoneline (schema ${version}; this one reads ${SCHEMA_VERSION}). ` +
-          "Update with `npm install -g phoneline@latest`, then run `phoneline init`.",
-      );
+      throw err;
     }
   }
 
@@ -462,6 +468,14 @@ export class Store {
       .prepare("UPDATE meta SET value = value + 1 WHERE key = 'seq' RETURNING value")
       .get() as { value: number };
     return row.value;
+  }
+
+  /** The schema version already in the file; 0 for a new file. */
+  private storedSchemaVersion(): number {
+    const hasMeta = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get();
+    if (!hasMeta) return 0;
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: number } | undefined;
+    return row?.value ?? 0;
   }
 
   private metaValue(key: string): number {
