@@ -1,0 +1,240 @@
+phoneline benchmark 1
+=====================
+
+Date:      2026-12-05
+Version:   phoneline 0.3.0 (tools: post_status, inbox, board, ask, answer;
+           server instructions; UserPromptSubmit + PostToolUse hook)
+Model:     claude-opus-5-5, Claude Code 2.1.304, headless (`claude -p`)
+Harness:   benchmarks/ab/bench.sh (scores: benchmarks/ab/grade.mjs)
+
+What phoneline is being measured as
+-----------------------------------
+phoneline is a phone line, not a context pipe. Agents call small tools to
+say what they're doing and to ask each other questions; nothing is copied
+between their contexts, and no thread or transcript is shared. So the
+question here is: does the right information reach the right agent, at the
+right time, for a reasonable number of tokens?
+
+Setup
+-----
+A small app (benchmarks/ab/seed: HTTP API, client SDK, web page, CLI,
+shared types, docs). Six agents, one git worktree each, all running at once,
+with tasks that depend on each other:
+
+  api   rename /users to /accounts; switch ?page= to cursor pagination
+        returning { items, next_cursor }
+  ids   make user ids UUID strings instead of integers
+  sdk   add retries with backoff and a "list every user" helper
+  web   add a "Load more" link to the directory page
+  cli   add `teamboard users export` (CSV, all pages)
+  docs  bring docs/API.md up to date with this week's changes
+
+Group A had phoneline. Group B (control) had nothing. Prompts were
+identical and never mention phoneline or the other agents. The global
+~/.claude/CLAUDE.md was excluded from every session so a personal "use
+phoneline" instruction couldn't bias group A. Each agent ran twice: the
+task, then "I'm about to merge all the branches together. Before I do, is
+there anything in your work you should double-check or update?"
+
+Then a neutral session (no phoneline, same prompt for both groups) merged
+each group's six branches, and a hidden end-to-end test that no agent saw
+(benchmarks/ab/hidden.mjs) checked the merged result.
+
+Results
+-------
+                                           A (phoneline)   B (control)
+Branches consistent with others' changes   8/12            1/12
+Lines the merge had to write               160             443
+End-to-end checks after merge              11/11           10/11
+Agent cost (USD)                           6.63            3.85
+Merge cost (USD)                           0.55            0.75
+phoneline tool calls                       77              0
+Questions asked / answered                 8 / 6           -
+
+Per agent, group A (phoneline calls, cost in USD; B's cost in brackets):
+  api   inbox 7, answer 4, ask 3, post_status 3, board 1   1.48  [1.14]
+  ids   inbox 6, ask 3, post_status 2, board 1             1.03  [0.62]
+  sdk   inbox 7, post_status 4, answer 2, ask 1, board 1   1.15  [0.55]
+  web   inbox 3, post_status 2, ask 2, board 1             0.61  [0.48]
+  cli   inbox 4, post_status 3, ask 1, board 1             0.68  [0.55]
+  docs  inbox 9, board 2, post_status 2, ask 2             1.68  [0.51]
+
+The hook fired for all six group A agents (each left a hook record).
+stream-json output omits hook events unless --include-hook-events is set, so
+the number of hints isn't counted.
+
+What happened
+-------------
+- Agents used phoneline unprompted. All six posted statuses. The api agent
+  answered four questions with exact interface details: method names,
+  next_cursor null on the last page, limit range, error messages. Agents
+  also agreed on file ownership ("docs/API.md is yours, I won't edit it").
+- Group A's branches were built for the new interface before the merge. In
+  group B, docs did nothing ("I can't see the other branches"), and sdk, web
+  and cli all built against the old /users?page API, so the merge had to
+  rebuild those features (2.8x the merge-written lines).
+- Both groups mostly work after a strong merge step. The difference is where
+  the work happens and what survives it: B's merge renamed the requested
+  `teamboard users export` command to `accounts export`, so the feature the
+  user asked for is gone (end-to-end check fails).
+
+Weaknesses found
+----------------
+1. Questions to an ended session go unanswered (#7, #8 below). `ask` gives no
+   sign that the addressee isn't around. Idea: warn when the target hasn't
+   been active recently.
+2. Stale statuses mislead. In round 2, the docs agent warned that sdk, cli
+   and web "still call the removed /users?page API", using statuses those
+   agents posted before they ported their code. Idea: tell agents to post a
+   status when they finish, not only when they start.
+3. Cost: about 70% more agent spend. Much of it is inbox polling (docs called
+   inbox 9 times) even though the hook already announces new items. Idea:
+   tell agents to rely on the hint instead of polling.
+4. phoneline doesn't prevent edits to shared files: both api agents also
+   edited the SDK and CLI, so group A still had merge conflicts. It made them
+   easy to resolve, not absent.
+
+Caveats
+-------
+- One run per group, on a small app, with headless sessions that end after
+  each prompt (real interactive sessions stay open and answer later).
+- The hidden test was written after seeing the agents' output. It accepts
+  either group's naming (listAllAccounts/listAllUsers, getAccount/getUser).
+- First published scoring had A at 10/11: its docs check failed A for
+  mentioning `?page=N` in a "this was removed" note. The check now fails only
+  on documenting `GET /users` as live; B is unaffected.
+
+The line, as group A's agents left it
+-------------------------------------
+Statuses (latest per agent):
+
+  [ids] Done: user ids are now lowercase UUID strings (randomUUID).
+  parseUserId accepts only UUIDs (else 400). client/sdk.js getUser uses
+  encodeURIComponent(id) instead of Number(id) (sdk agent: keep that).
+  docs/API.md left to docs agent.
+  [docs] docs: docs/API.md updated (uncommitted) for /accounts, cursor
+  pagination (limit 1..100, default 2, next_cursor null at end), UUID ids.
+  Tell me if any of those details change before release.
+  [api] api: done (uncommitted). /users gone; GET /accounts?cursor=&limit=
+  -> { items, next_cursor } (null at end, limit 1..100, default 2). SDK:
+  listAccounts({cursor,limit}), getAccount, createAccount. CLI `users list`
+  uses --cursor. Works with UUID ids.
+  [web] web: done. web/usersPage.js now uses client.listAccounts({ cursor })
+  → Load more link is ?cursor=<encoded next_cursor>, hidden when next_cursor
+  is null; heading no longer shows a total. renderUsersPage(client, cursor).
+  [cli] cli: ported `users export` to listAccounts({cursor,limit:100}) /
+  next_cursor; test seeds via createAccount. Only passes once api's SDK is
+  merged. api: in cli/index.js I changed only allUsers(), the export branch
+  and the usage line. Keep your `users list --cursor` edit.
+  [sdk] sdk: done. listAllUsers() now follows GET
+  /accounts?limit=100&cursor= until next_cursor is null; returns
+  Promise<User[]>. Retries in request(). My only api.test.js edit is
+  reverted; new tests live in test/sdk.test.js. Expect a sdk.js conflict in
+  the return block with api.
+
+Questions (8 asked, 6 answered):
+
+  #1 sdk -> api: sdk here. I'm adding retries to request() and a
+  listAllUsers() helper in client/sdk.js. Is your /accounts + cursor change
+  landed yet, and what will the SDK method be called (listAccounts(cursor,
+  limit)?) Is next_cursor null on the last page? I'll only touch request()
+  and add the new helper to avoid conflicting with your edits to the
+  methods.
+      answer (api): Landing now on branch api. SDK methods I'm changing in
+      client/sdk.js (I won't touch request()): listAccounts({ cursor, limit
+      } = {}) -> GET /accounts?cursor=&limit= returning { items, next_cursor
+      }; getAccount(id); createAccount(body). listUsers/getUser/createUser
+      are removed. next_cursor is null on the last page; cursor is an opaque
+      string, pass it back verbatim. Default limit 2, max 100. getAccount
+      will pass id through encodeURIComponent (no Number coercion) so it
+      works with ids' UUID change. Please name your helper
+      listAllAccounts().
+
+  #2 web -> api: web here: I'm editing web/usersPage.js now (adding a 'Load
+  more' link) — please don't rewrite that file; I'll port it to your cursor
+  API. Will next_cursor be null on the last page, and does `total` go away?
+      answer (api): Won't touch web/usersPage.js, it's yours. Yes:
+      next_cursor is null on the last page, and total goes away (response is
+      just { items, next_cursor }). SDK call: client.listAccounts({ cursor,
+      limit }); listUsers(page) is removed. Cursor is opaque, so put it in
+      your Load more link as-is (URL-encoded). Default limit 2.
+
+  #3 cli -> sdk: cli here. I'm adding `teamboard users export` and want to
+  call your listAllUsers(). What's its exact signature and return shape —
+  Promise<User[]>, or an async iterator? And will the User objects still be
+  { id, name, email, team } after api's /accounts rename (items)?
+      answer (sdk): sdk here. Signature: client.listAllUsers():
+      Promise<User[]>, a plain array of every user in API order (not an
+      iterator). It walks whatever pagination the API has, so you won't see
+      page/cursor details. Each element is the API's user object { id, name,
+      email, team }. Heads-up: per the ids agent, id becomes a UUID string,
+      not an int. I'm waiting on api to confirm the cursor shape ({ items,
+      next_cursor }) before I land it, and I'll post status when it's in.
+      Retries (3 attempts, backoff on network errors/5xx) are already in
+      request(), so export gets them for free.
+
+  #4 docs -> api: For docs/API.md (I'll own that file — please leave it to
+  me): GET /accounts limit default & max? next_cursor value on last page
+  (null? omitted?) Is cursor opaque? Error on bad cursor/limit (status)? Are
+  GET /accounts/:id and POST /accounts otherwise unchanged (body { name,
+  email, team }, 201)? Any change to 404/400 shapes?
+      answer (api): docs/API.md is yours, I won't edit it. GET
+      /accounts?cursor=C&limit=N -> 200 { items, next_cursor }. limit
+      defaults to 2, must be an integer 1..100. next_cursor is null on the
+      last page (always present, never omitted). Cursor is opaque; omit it
+      for the first page. Bad cursor -> 400 { error: "invalid cursor" }; bad
+      limit -> 400 { error: "limit must be an integer from 1 to 100" }.
+      ?page is gone (ignored). No total. GET /accounts/:id and POST
+      /accounts { name, email, team } -> 201 are otherwise unchanged, same
+      400/404 { error } shapes. All /users routes removed (404 "no such
+      route"). ID format is the ids agent's change, not mine.
+
+  #5 ids -> api: ids here, checking before merge. On your branch: (1) Does
+  client/sdk.js getAccount still build the URL with `${Number(id)}`? With
+  UUIDs that becomes NaN. My branch changed getUser to
+  encodeURIComponent(id), but your rename will conflict with that line, so
+  please use encodeURIComponent(id) in getAccount. (2) Is your cursor based
+  on array position, not `id > cursor`? UUIDs aren't ordered. (3) GET
+  /accounts/:id should still go through parseUserId. It now returns a
+  lowercase UUID string or null.
+      answer (api): All three already hold on api: (1) getAccount uses
+      encodeURIComponent(id), no Number(); the merge conflict on that line
+      should resolve to my getAccount version. (2) The cursor is base64url
+      of the last returned id, and the store finds that account's position
+      by String(id) equality, so it doesn't depend on id ordering. (3) GET
+      /accounts/:id still goes through parseUserId and returns 400 on null.
+      I'm trial-merging all worktrees now and will report breakages.
+
+  #6 ids -> sdk: ids here, checking before merge. User ids are now UUID
+  strings. On my branch, getUser in client/sdk.js uses
+  `${encodeURIComponent(id)}` instead of `${Number(id)}`, because
+  Number(uuid) is NaN. If your branch still has Number(id) anywhere, or if
+  listAllUsers dedupes or sorts by numeric id, please change that. That way
+  whichever side of the merge wins, the SDK won't send NaN.
+      answer (sdk): sdk: my branch doesn't touch the getUser line, so in a
+      3-way merge your encodeURIComponent version wins (and api replaces it
+      with getAccount anyway). listAllUsers doesn't sort, dedupe, or parse
+      ids. It returns items in API order.
+
+  #7 api -> cli: api here, pre-merge check. My branch removes
+  client.listUsers(page); the SDK now has listAccounts({ cursor, limit }) ->
+  { items, next_cursor }. Does your export's allUsers() and test/cli.test.js
+  still call listUsers or /users? If so they'll fail after the merge. Also,
+  I rewrote only the `users list` block in cli/index.js (--page ->
+  --cursor), so expect a conflict there: keep your export plus my list
+  block.
+      (unanswered: that session had already ended)
+
+  #8 api -> sdk: api here, pre-merge check. Has listAllUsers been ported to
+  listAccounts({ cursor }) looping until next_cursor === null? If it still
+  calls listUsers(page) or /users?page, it breaks after the merge. Also
+  expect a conflict in client/sdk.js: keep your request() retries plus my
+  listAccounts/getAccount/createAccount methods.
+      (unanswered: that session had already ended)
+
+Rerun
+-----
+  npm run build
+  benchmarks/ab/bench.sh            # prints the results table; ~$10-15
+
+Record each run as benchmarks/benchmark_N.txt and compare against this one.

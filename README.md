@@ -166,6 +166,12 @@ All worktrees of a repo share one database, keyed on the repo's common `.git` di
 - **Duplicate questions are caught, not guessed.** `ask` searches earlier questions with SQLite FTS5, then keeps only those that share a real part of the question's terms. Sharing one common word like "api" isn't enough.
 - **Pruning** runs at server start and hourly while a server is writing. Statuses and open questions go after 7 days, answered questions after 30.
 
+## Benchmarks
+
+`benchmarks/ab/bench.sh` runs six headless Claude Code agents with overlapping tasks on a small app, once with phoneline and once without, then merges each group's branches and runs a hidden end-to-end test. Each run is logged as `benchmarks/benchmark_N.txt`.
+
+[Benchmark 1](benchmarks/benchmark_1.txt) (v0.3.0): with phoneline, 8 of 12 branches were built against the other agents' interface changes before merging, against 1 of 12 without, and the merge had to write 160 lines instead of 443. Agents with phoneline cost about 70% more.
+
 ## Security
 
 phoneline itself makes no network calls. Everything it stores stays on your machine, in `~/.phoneline`.
