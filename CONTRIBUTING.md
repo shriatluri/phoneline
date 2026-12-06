@@ -19,6 +19,8 @@ Node 20+ is required. `npm test` runs the unit tests and in-process MCP tests, a
 
 `scripts/e2e.sh` runs three real headless Claude sessions in three throwaway worktrees and checks the database afterwards. It uses your `claude` login and costs a few cents. Your own Claude config is not changed.
 
+`benchmarks/ab/bench.sh` is the A/B benchmark: six agents with and without phoneline on a small app, scored on how well their branches fit together. It costs roughly $10-15. Record a run as the next `benchmarks/benchmark_N.txt`.
+
 ## Pull requests
 
 - Keep each PR to one change, with tests that fail without it.
