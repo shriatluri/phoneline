@@ -197,6 +197,21 @@ export function defaultDbPath(cwd = projectDir(), root = repoRoot(cwd)): string 
   return process.env.PHONELINE_DB || join(phonelineHome(), `${repoKey(root)}.db`);
 }
 
+/** The repo a command runs in. */
+export interface Repo {
+  /** The repo's key, as used for its DB and for per-repo on/off. */
+  key: string;
+  /** A short display name for the repo. */
+  name: string;
+  dbPath: string;
+}
+
+export function currentRepo(cwd = process.cwd()): Repo {
+  const root = repoRoot(cwd);
+  const key = repoKey(root);
+  return { key, name: key.replace(/-[0-9a-f]{8}$/, ""), dbPath: defaultDbPath(cwd, root) };
+}
+
 /**
  * Opens the store for a repo. Unless `create` is set, a missing file returns
  * undefined instead of creating one, so read-only paths (like an empty
