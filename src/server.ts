@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/server";
+import { McpServer, type RegisteredTool } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createRequire } from "node:module";
 import * as z from "zod/v4";
@@ -6,7 +6,8 @@ import { PEER_NOTICE, fitToBudget, formatAge, formatBoard, formatCandidate, peer
 import { agentName, cleanName } from "./identity.js";
 import { INSTRUCTIONS } from "./instructions.js";
 import { Session } from "./session.js";
-import { Store, defaultDbPath, openStore } from "./store.js";
+import { isOn, watchState } from "./state.js";
+import { Store, defaultDbPath, openStore, repoKey, repoRoot } from "./store.js";
 import { readCursor, unreadItems } from "./unread.js";
 
 // package.json sits one level up from both src/ and dist/.
@@ -23,6 +24,10 @@ export interface ServerOptions {
   /** This server's process id, recorded so inbox can spot a shared name. */
   pid?: number;
   isAlive?: (pid: number) => boolean;
+  /** Whether phoneline is on for this repo; read again whenever `subscribe` fires. */
+  isOn?: () => boolean;
+  /** Calls `listener` when the on/off state may have changed; returns an unsubscribe. */
+  subscribe?: (listener: () => void) => () => void;
 }
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -32,6 +37,8 @@ export function createServer(opts: ServerOptions = {}): McpServer {
   const agent = opts.agent ?? (() => agentName());
   const now = opts.now ?? Date.now;
   const session = new Session({ agent, pid: opts.pid ?? process.pid, isAlive: opts.isAlive, now });
+  const on = opts.isOn ?? (() => isOn(repoKey(repoRoot())));
+  const subscribe = opts.subscribe ?? watchState;
 
   // The DB is created on the first write, so a repo that never uses
   // phoneline gets no file. Reads before then see an empty DB.
@@ -41,10 +48,10 @@ export function createServer(opts: ServerOptions = {}): McpServer {
 
   const server = new McpServer(
     { name: "phoneline", version: VERSION },
-    { capabilities: { tools: {} }, instructions: INSTRUCTIONS },
+    { capabilities: { tools: { listChanged: true } }, instructions: INSTRUCTIONS },
   );
 
-  server.registerTool(
+  const postStatus = server.registerTool(
     "post_status",
     {
       description:
@@ -71,7 +78,7 @@ export function createServer(opts: ServerOptions = {}): McpServer {
     },
   );
 
-  server.registerTool(
+  const inbox = server.registerTool(
     "inbox",
     {
       description:
@@ -115,7 +122,7 @@ export function createServer(opts: ServerOptions = {}): McpServer {
     },
   );
 
-  server.registerTool(
+  const board = server.registerTool(
     "board",
     {
       description:
@@ -133,7 +140,7 @@ export function createServer(opts: ServerOptions = {}): McpServer {
     },
   );
 
-  server.registerTool(
+  const ask = server.registerTool(
     "ask",
     {
       description:
@@ -195,7 +202,7 @@ export function createServer(opts: ServerOptions = {}): McpServer {
     },
   );
 
-  server.registerTool(
+  const answer = server.registerTool(
     "answer",
     {
       description:
@@ -236,6 +243,26 @@ export function createServer(opts: ServerOptions = {}): McpServer {
       );
     },
   );
+
+  // While phoneline is off, its tools are hidden. Enabling or disabling a
+  // tool tells the client the list changed, so this applies mid-session.
+  const tools: RegisteredTool[] = [postStatus, inbox, board, ask, answer];
+  const sync = () => {
+    const enabled = on();
+    for (const tool of tools) {
+      if (tool.enabled !== enabled) {
+        if (enabled) tool.enable();
+        else tool.disable();
+      }
+    }
+  };
+  sync();
+  const unsubscribe = subscribe(sync);
+  const onclose = server.server.onclose;
+  server.server.onclose = () => {
+    unsubscribe();
+    onclose?.();
+  };
 
   return server;
 }

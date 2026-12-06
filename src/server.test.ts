@@ -62,6 +62,36 @@ describe("phoneline server", () => {
     expect(instructions.length).toBeLessThan(4096); // Claude Code's cut-off
   });
 
+  it("hides its tools while off, and brings them back, mid-session", async () => {
+    let on = true;
+    let listener = () => {};
+    let unsubscribed = false;
+    const client = await as("me", {
+      isOn: () => on,
+      subscribe: (l) => {
+        listener = l;
+        return () => (unsubscribed = true);
+      },
+    });
+    expect((await client.listTools()).tools).toHaveLength(5);
+
+    on = false;
+    listener();
+    expect((await client.listTools()).tools).toEqual([]);
+    await expect(call(client, "inbox")).rejects.toThrow(/disabled/);
+
+    on = true;
+    listener();
+    expect((await client.listTools()).tools).toHaveLength(5);
+    await client.close();
+    expect(unsubscribed).toBe(true);
+  });
+
+  it("starts with its tools hidden when already off", async () => {
+    const client = await as("me", { isOn: () => false });
+    expect((await client.listTools()).tools).toEqual([]);
+  });
+
   it("does not create the DB just by starting", async () => {
     await as("me");
     expect(existsSync(dbPath)).toBe(false);
