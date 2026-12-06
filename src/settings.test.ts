@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Settings, hookCommand, isPhonelineHook, withHook, withoutHook } from "./settings.js";
+import { type Settings, hasHook, hookCommand, isPhonelineHook, withHook, withoutHook } from "./settings.js";
 
 const ours = hookCommand("/usr/local/bin/node", "/usr/local/lib/node_modules/phoneline/dist/hook.js");
 
@@ -22,16 +22,24 @@ describe("settings", () => {
     expect(isPhonelineHook({ command: cmd }, hookPath)).toBe(true);
 
     const upgraded = withHook(withHook({}, cmd, hookPath), hookCommand("/opt/node22/bin/node", hookPath), hookPath);
-    expect(upgraded.hooks?.UserPromptSubmit).toEqual([
-      { hooks: [{ type: "command", command: `"/opt/node22/bin/node" "${hookPath}"`, timeout: 5 }] },
-    ]);
-    expect(withoutHook(upgraded, hookPath)).toEqual({ settings: {}, removed: 1 });
+    const entry = [{ hooks: [{ type: "command", command: `"/opt/node22/bin/node" "${hookPath}"`, timeout: 5 }] }];
+    expect(upgraded.hooks).toEqual({ UserPromptSubmit: entry, PostToolUse: entry });
+    expect(hasHook(upgraded, hookPath)).toBe(true);
+    expect(withoutHook(upgraded, hookPath)).toEqual({ settings: {}, removed: 2 });
   });
 
-  it("adds the hook to empty settings", () => {
-    expect(withHook({}, ours)).toEqual({
-      hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: ours, timeout: 5 }] }] },
-    });
+  it("adds the hook before prompts and after every tool call", () => {
+    const entry = [{ hooks: [{ type: "command", command: ours, timeout: 5 }] }];
+    expect(withHook({}, ours)).toEqual({ hooks: { UserPromptSubmit: entry, PostToolUse: entry } });
+    expect(hasHook(withHook({}, ours))).toBe(true);
+    expect(hasHook({})).toBe(false);
+  });
+
+  it("re-adds a missing event and cleans up an install that predates PostToolUse", () => {
+    const old: Settings = { hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: ours, timeout: 5 }] }] } };
+    expect(hasHook(old)).toBe(false);
+    expect(withHook(old, ours).hooks?.UserPromptSubmit).toHaveLength(1);
+    expect(withoutHook(old)).toEqual({ settings: {}, removed: 1 });
   });
 
   it("keeps the user's own settings and hooks, and never duplicates ours", () => {
@@ -67,7 +75,7 @@ describe("settings", () => {
   });
 
   it("removes the hooks key entirely when ours was the only hook", () => {
-    expect(withoutHook(withHook({ theme: "dark" }, ours))).toEqual({ settings: { theme: "dark" }, removed: 1 });
+    expect(withoutHook(withHook({ theme: "dark" }, ours))).toEqual({ settings: { theme: "dark" }, removed: 2 });
     expect(withoutHook({ theme: "dark" })).toEqual({ settings: { theme: "dark" }, removed: 0 });
   });
 });

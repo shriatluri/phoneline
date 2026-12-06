@@ -112,7 +112,7 @@ export function runInit(opts: InitOptions = {}): number {
     [
       "phoneline is set up for every repo:",
       `  MCP server  "${SERVER_NAME}" (user scope): ${nodePath} ${cliPath} serve`,
-      `  Hook        UserPromptSubmit in ${settingsPath}`,
+      `  Hook        UserPromptSubmit and PostToolUse in ${settingsPath}`,
       ...(backup ? [`  Backup      ${backup}`] : []),
       "",
       "Restart any open Claude Code sessions to pick it up.",

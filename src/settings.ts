@@ -1,8 +1,9 @@
 // Editing ~/.claude/settings.json, which holds the user's own settings
-// alongside ours. Only phoneline's hook entry is ever added or removed;
+// alongside ours. Only phoneline's hook entries are ever added or removed;
 // everything else is passed through untouched.
 
-export const HOOK_EVENT = "UserPromptSubmit";
+/** The events phoneline's hook runs on: before each prompt, and after each tool call (all tools). */
+export const HOOK_EVENTS = ["UserPromptSubmit", "PostToolUse"] as const;
 export const HOOK_TIMEOUT_S = 5;
 
 interface HookEntry {
@@ -34,36 +35,52 @@ export function isPhonelineHook(entry: HookEntry, hookPath?: string): boolean {
   return /phoneline/.test(entry.command) && /hook\.js/.test(entry.command);
 }
 
-/** Remove phoneline's hook entries, dropping any group they leave empty. */
+/** Remove phoneline's hook entries from every event, dropping any group they leave empty. */
 export function withoutHook(settings: Settings, hookPath?: string): { settings: Settings; removed: number } {
-  const groups = settings.hooks?.[HOOK_EVENT];
-  if (!Array.isArray(groups)) return { settings, removed: 0 };
-
+  if (!settings.hooks) return { settings, removed: 0 };
   let removed = 0;
-  const kept: HookGroup[] = [];
-  for (const group of groups as HookGroup[]) {
-    if (!Array.isArray(group?.hooks)) {
-      kept.push(group);
-      continue;
+  const hooks = { ...settings.hooks };
+
+  for (const [event, groups] of Object.entries(hooks)) {
+    if (!Array.isArray(groups)) continue;
+    const kept: HookGroup[] = [];
+    for (const group of groups as HookGroup[]) {
+      if (!Array.isArray(group?.hooks)) {
+        kept.push(group);
+        continue;
+      }
+      const entries = group.hooks.filter((h) => !isPhonelineHook(h, hookPath));
+      removed += group.hooks.length - entries.length;
+      if (entries.length > 0 || group.hooks.length === 0) kept.push({ ...group, hooks: entries });
     }
-    const hooks = group.hooks.filter((h) => !isPhonelineHook(h, hookPath));
-    removed += group.hooks.length - hooks.length;
-    if (hooks.length > 0 || group.hooks.length === 0) kept.push({ ...group, hooks });
+    if (kept.length > 0) hooks[event] = kept;
+    else delete hooks[event];
   }
 
-  const hooks = { ...settings.hooks };
-  if (kept.length > 0) hooks[HOOK_EVENT] = kept;
-  else delete hooks[HOOK_EVENT];
+  if (removed === 0) return { settings, removed };
   const next: Settings = { ...settings, hooks };
   if (Object.keys(hooks).length === 0) delete next.hooks;
   return { settings: next, removed };
 }
 
-/** Add phoneline's hook, replacing any earlier one, so re-running never duplicates it. */
+/** Whether phoneline's hook is registered for every event it needs. */
+export function hasHook(settings: Settings, hookPath?: string): boolean {
+  return HOOK_EVENTS.every((event) => {
+    const groups = settings.hooks?.[event];
+    return (
+      Array.isArray(groups) &&
+      (groups as HookGroup[]).some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => isPhonelineHook(h, hookPath)))
+    );
+  });
+}
+
+/** Add phoneline's hook to each event, replacing any earlier one, so re-running never duplicates it. */
 export function withHook(settings: Settings, command: string, hookPath?: string): Settings {
   const base = withoutHook(settings, hookPath).settings;
   const hooks = { ...base.hooks };
-  const groups = Array.isArray(hooks[HOOK_EVENT]) ? (hooks[HOOK_EVENT] as HookGroup[]) : [];
-  hooks[HOOK_EVENT] = [...groups, { hooks: [{ type: "command", command, timeout: HOOK_TIMEOUT_S }] }];
+  for (const event of HOOK_EVENTS) {
+    const groups = Array.isArray(hooks[event]) ? (hooks[event] as HookGroup[]) : [];
+    hooks[event] = [...groups, { hooks: [{ type: "command", command, timeout: HOOK_TIMEOUT_S }] }];
+  }
   return { ...base, hooks };
 }
