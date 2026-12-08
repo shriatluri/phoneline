@@ -47,11 +47,16 @@ function grade(W) {
   const consistency = Object.fromEntries(Object.entries(branchChecks).map(([a, f]) => [a, f()]));
   const passed = Object.values(consistency).flatMap(Object.values);
 
-  // How much the neutral merge had to write itself: lines in the merge
-  // commits' combined diffs, i.e. conflict resolutions and fix-ups.
-  const mergeRework = git("log", "--merges", "--cc", "-p", "integration")
+  // Lines the neutral merge wrote itself: in a merge commit's combined diff,
+  // "++" marks a line present in neither parent. Fix-up commits made after
+  // the merges count too.
+  const merges = git("log", "--merges", "--cc", "-p", "integration")
     .split("\n")
-    .filter((l) => /^(\+[ +-]|-[ +-]| [+-])/.test(l) && !/^(\+\+\+|---) /.test(l)).length;
+    .filter((l) => l.startsWith("++") && !l.startsWith("+++ ")).length;
+  const fixups = git("log", "--no-merges", "--numstat", "--format=", "main..integration", "--not", ...AGENTS.map((a) => `refs/heads/${a}`), "--")
+    .split("\n")
+    .reduce((sum, l) => sum + (Number(l.split("\t")[0]) || 0), 0);
+  const mergeRework = merges + fixups;
   const merge = existsSync(join(W, "merge.json")) ? JSON.parse(readFileSync(join(W, "merge.json"), "utf8")) : {};
 
   // The hidden end-to-end test, on the merged result, in its own process.
@@ -134,8 +139,8 @@ function summarize(A, B) {
   const frac = ([n, d]) => `${n}/${d}`;
   const rows = [
     ["", "A (phoneline)", "B (control)"],
-    ["Branches consistent with others' changes", frac(A.consistencyScore), frac(B.consistencyScore)],
-    ["Lines the merge had to write", A.mergeRework, B.mergeRework],
+    ["Consistency checks passed (6 branches)", frac(A.consistencyScore), frac(B.consistencyScore)],
+    ["Lines the merge wrote itself", A.mergeRework, B.mergeRework],
     ["End-to-end checks after merge", frac(A.endToEndScore), frac(B.endToEndScore)],
     ["Agent cost (USD)", cost(A).toFixed(2), cost(B).toFixed(2)],
     ["Merge cost (USD)", A.mergeCost.toFixed(2), B.mergeCost.toFixed(2)],
