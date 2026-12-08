@@ -25,9 +25,22 @@ export function styleFor(isTTY: boolean, env: NodeJS.ProcessEnv = process.env): 
 const TOOLS: [string, string][] = [
   ["post_status", "tell the other agents what you're working on"],
   ["inbox", "read what's new for you since you last checked"],
+  ["board", "see every agent's current status and open questions"],
   ["ask", "ask a question; finds earlier answers before posting"],
   ["answer", "reply to a question; the first answer wins"],
 ];
+
+export const USAGE = `Usage: phoneline [command]
+
+Commands:
+  status          Who's on the line in this repo (default in a terminal)
+  join <name>     Start Claude Code here as agent <name>; passes other args on
+  on [--repo]     Turn phoneline on, everywhere or for this repo; sets it up
+  off [--repo]    Turn it off, everywhere or for this repo; open sessions follow
+  init            Register with Claude Code (re-run after a Node upgrade)
+  uninstall       Remove from Claude Code; keeps ~/.phoneline
+  welcome         Show the quick tour
+  serve           Run the MCP server over stdio (default without a terminal)`;
 
 export function welcome(version: string, s: Style = plain): string {
   const pad = Math.max(...TOOLS.map(([name]) => name.length)) + 3;
@@ -51,9 +64,13 @@ export function welcome(version: string, s: Style = plain): string {
     "  • extension asks the same thing → gets the earlier answer, no re-ask",
     "",
     `  ${s.bold("Get started")}`,
-    `  1. ${s.accent("phoneline init")}${s.dim("   one-time setup, for every repo")}`,
-    `  2. Give each agent its own worktree: ${s.accent("git worktree add ../app-api -b api")}`,
-    "  3. Restart Claude Code. You'll see a hint whenever something is waiting",
+    `  1. ${s.accent("phoneline on")}${s.dim("          one-time setup, for every repo")}`,
+    `  2. ${s.accent("phoneline join api")}${s.dim("    in one terminal; ")}${s.accent("phoneline join ui")}${s.dim(" in another")}`,
+    `     ${s.dim("(or give each agent its own git worktree; it's named after the branch)")}`,
+    `  3. ${s.accent("phoneline")}${s.dim("             see who's on the line in this repo")}`,
+    "",
+    `  ${s.dim("Need quiet?")} ${s.accent("phoneline off")} ${s.dim("hides the tools in open sessions;")}`,
+    `  ${s.accent("phoneline on")} ${s.dim("brings them back. No restart either way.")}`,
     "",
     `  ${s.dim(`Docs: ${REPO_URL}`)}`,
     "",
@@ -61,11 +78,13 @@ export function welcome(version: string, s: Style = plain): string {
 }
 
 /**
- * With no command, a person at a terminal gets the welcome screen; anything
- * else (an MCP client piping stdio) gets the server, as before.
+ * With no command, a person at a terminal gets the line's status once
+ * phoneline is set up, and the welcome screen before that; anything else (an
+ * MCP client piping stdio) gets the server.
  */
-export function defaultCommand(stdinIsTTY: boolean): string {
-  return stdinIsTTY ? "welcome" : "serve";
+export function defaultCommand(stdinIsTTY: boolean, setUp = false): string {
+  if (!stdinIsTTY) return "serve";
+  return setUp ? "status" : "welcome";
 }
 
 /**

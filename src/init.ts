@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rename
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Settings, hookCommand, withHook, withoutHook } from "./settings.js";
+import { type Settings, hasHook, hookCommand, withHook, withoutHook } from "./settings.js";
 
 export const SERVER_NAME = "phoneline";
 
@@ -25,7 +25,7 @@ function runClaude(args: string[]) {
   return { status: r.status, output: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim(), missing };
 }
 
-function resolve(opts: InitOptions) {
+export function resolve(opts: InitOptions) {
   const distDir = opts.distDir ?? dirname(realpathSync(fileURLToPath(import.meta.url)));
   return {
     configDir: opts.configDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"),
@@ -38,7 +38,7 @@ function resolve(opts: InitOptions) {
 }
 
 /** Read settings.json; a missing file is empty settings. Throws if it isn't valid JSON. */
-function readSettings(path: string): Settings {
+export function readSettings(path: string): Settings {
   if (!existsSync(path)) return {};
   const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
@@ -66,6 +66,16 @@ function backUpOnce(path: string): string | undefined {
   if (!existsSync(path) || existsSync(backup)) return undefined;
   copyFileSync(path, backup);
   return backup;
+}
+
+/** Whether `phoneline init` has run: phoneline's hook is in settings.json. */
+export function isSetUp(opts: InitOptions = {}): boolean {
+  const { configDir, hookPath } = resolve(opts);
+  try {
+    return hasHook(readSettings(join(configDir, "settings.json")), hookPath);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -117,7 +127,7 @@ export function runInit(opts: InitOptions = {}): number {
       "",
       "Restart any open Claude Code sessions to pick it up.",
       `This uses Node ${process.versions.node} at ${nodePath}. If you switch Node major versions, run \`phoneline init\` again.`,
-      "Give two terminals on the same branch different names with PHONELINE_AGENT, or use a git worktree each.",
+      "Each agent is named after its git branch. Start two terminals on one branch as `phoneline join <name>`.",
     ].join("\n"),
   );
   return 0;
