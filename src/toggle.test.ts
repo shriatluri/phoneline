@@ -11,6 +11,7 @@ describe("on and off", () => {
   let dir: string;
   let lines: string[];
   let claudeCalls: string[][];
+  let registered: boolean;
   const env = { ...process.env };
   const repo: Repo = { key: "app-1a2b3c4d", name: "app", dbPath: "/tmp/app.db" };
 
@@ -24,7 +25,7 @@ describe("on and off", () => {
       distDir,
       nodePath: "/opt/node/bin/node",
       log: (l) => lines.push(l),
-      claude: (args) => (claudeCalls.push(args), { status: 0, output: "" }),
+      claude: (args) => (claudeCalls.push(args), { status: args[1] === "get" && !registered ? 1 : 0, output: "" }),
     };
   };
 
@@ -33,6 +34,7 @@ describe("on and off", () => {
     process.env.PHONELINE_HOME = join(dir, "home");
     lines = [];
     claudeCalls = [];
+    registered = true;
   });
 
   afterEach(() => {
@@ -50,8 +52,17 @@ describe("on and off", () => {
 
     claudeCalls = [];
     runOn(false, o, repo);
-    expect(claudeCalls).toEqual([]);
-    expect(lines.at(-1)).toContain("get its tools back");
+    expect(claudeCalls).toEqual([["mcp", "get", "phoneline"]]);
+    expect(lines.at(-1)).toBe("phoneline is already on everywhere.");
+  });
+
+  it("sets up again when the hook is there but the MCP server isn't registered", () => {
+    const o = opts();
+    runOn(false, o, repo);
+    registered = false;
+    claudeCalls = [];
+    runOn(false, o, repo);
+    expect(claudeCalls.some((c) => c[1] === "add")).toBe(true);
   });
 
   it("off and on, everywhere or for one repo", () => {

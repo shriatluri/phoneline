@@ -1,5 +1,5 @@
-import { type InitOptions, isSetUp, runInit } from "./init.js";
-import { type State, isOn, setOn } from "./state.js";
+import { type InitOptions, SERVER_NAME, isSetUp, resolve, runInit } from "./init.js";
+import { type State, isOn, readState, setOn } from "./state.js";
 import { type Repo, currentRepo } from "./store.js";
 
 // `phoneline on` and `phoneline off`: flip the switch in state.json, which
@@ -14,12 +14,16 @@ export function describeState(state: State, repo: Repo): string {
 }
 
 /**
- * `phoneline on [--repo]`. Sets phoneline up first if it never was, so this
- * is the one command a new user needs. Returns the exit code.
+ * `phoneline on [--repo]`. Sets phoneline up first if it isn't (no hook in
+ * settings.json, or no MCP server registered with Claude Code), so this is
+ * the one command a new user needs. Returns the exit code.
  */
 export function runOn(repoOnly: boolean, opts: InitOptions = {}, repo = currentRepo()): number {
   const log = opts.log ?? ((line: string) => console.log(line));
-  const fresh = !isSetUp(opts);
+  const { claude } = resolve(opts);
+  const fresh = !isSetUp(opts) || claude(["mcp", "get", SERVER_NAME]).status !== 0;
+  const before = readState();
+  const wasOn = repoOnly ? isOn(repo.key, before) : !before.off && !before.offRepos?.length;
   if (fresh) {
     const code = runInit(opts);
     if (code !== 0) return code;
@@ -33,7 +37,9 @@ export function runOn(repoOnly: boolean, opts: InitOptions = {}, repo = currentR
     log(
       fresh
         ? `phoneline is on ${where}.`
-        : `phoneline is on ${where}. Open Claude Code sessions get its tools back within a few seconds.`,
+        : wasOn
+          ? `phoneline is already on ${where}.`
+          : `phoneline is on ${where}. Open Claude Code sessions get its tools back within a few seconds.`,
     );
   }
   return 0;
