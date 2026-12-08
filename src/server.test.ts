@@ -32,7 +32,8 @@ describe("phoneline server", () => {
   let dbPath: string;
   const clients: Client[] = [];
   const as = async (name: string, extra: Partial<ServerOptions> = {}) => {
-    const c = await connect({ dbPath, agent: () => name, ...extra });
+    // Never read or watch the real ~/.phoneline/state.json from tests.
+    const c = await connect({ dbPath, agent: () => name, isOn: () => true, subscribe: () => () => {}, ...extra });
     clients.push(c);
     return c;
   };
