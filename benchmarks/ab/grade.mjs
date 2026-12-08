@@ -74,7 +74,13 @@ function grade(W) {
   };
 }
 
-/** Cost, turns, time and phoneline calls per agent, from the stream-json logs. */
+/**
+ * Cost, turns, time and phoneline calls per agent, from the stream-json logs.
+ * A run can report several results (one per continuation, e.g. after a
+ * background task). num_turns and duration_ms are per result, so they add
+ * up; total_cost_usd is cumulative for the session, and round 2 resumes
+ * round 1's, so an agent's cost is the last one reported.
+ */
 function usage(W) {
   const out = {};
   for (const a of AGENTS) {
@@ -82,14 +88,14 @@ function usage(W) {
     for (const round of [1, 2]) {
       const f = join(W, "logs", `${a}.${round}.jsonl`);
       if (!existsSync(f)) continue;
+      let last;
       for (const line of readFileSync(f, "utf8").split("\n")) {
         let m;
         try { m = JSON.parse(line); } catch { continue; }
         if (m.type === "result") {
-          u.cost += m.total_cost_usd ?? 0;
+          last = m;
           u.turns += m.num_turns ?? 0;
           u.secs += (m.duration_ms ?? 0) / 1000;
-          if (m.subtype !== "success") u.errors.push(`round ${round}: ${m.subtype}`);
         }
         for (const block of m.message?.content ?? []) {
           if (block.type === "tool_use" && block.name.startsWith("mcp__phoneline__")) {
@@ -98,6 +104,9 @@ function usage(W) {
           }
         }
       }
+      if (!last) continue;
+      u.cost = last.total_cost_usd ?? u.cost;
+      if (last.subtype !== "success") u.errors.push(`round ${round}: ${last.subtype}`);
     }
   }
   return out;
