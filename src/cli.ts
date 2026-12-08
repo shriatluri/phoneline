@@ -8,7 +8,14 @@ import { USAGE, defaultCommand, styleFor, welcome } from "./welcome.js";
 
 async function main(argv: string[]): Promise<void> {
   const [command = defaultCommand(!!process.stdin.isTTY, isSetUp()), ...rest] = argv;
-  const repoOnly = rest.includes("--repo");
+  // on and off take only --repo: a typo like `off repo` must not mean "off everywhere".
+  const repoOnly = rest.length === 1 && rest[0] === "--repo";
+  if ((command === "on" || command === "off") && rest.length > 0 && !repoOnly) {
+    console.error(`Unknown option for ${command}: ${rest.join(" ")}\n\n${USAGE}`);
+    process.exitCode = 1;
+    return;
+  }
+
 
   switch (command) {
     case "serve":
