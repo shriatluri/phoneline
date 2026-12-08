@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { constants } from "node:os";
 import { cleanName } from "./identity.js";
 import { isSetUp } from "./init.js";
 import { isOn } from "./state.js";
@@ -33,14 +34,16 @@ export function runJoin(args: string[], spawnClaude = spawn, check = notReady): 
     const child = spawnClaude("claude", rest, { stdio: "inherit", env: { ...process.env, PHONELINE_AGENT: name } });
     // Ctrl-C reaches claude directly (same terminal), where it interrupts a
     // turn rather than quitting, so this wrapper must not exit on it and
-    // orphan claude. A SIGTERM aimed at the wrapper is passed on.
+    // orphan claude. A SIGTERM or SIGHUP aimed at the wrapper is passed on.
     const ignore = () => {};
-    const forward = () => child.kill("SIGTERM");
+    const forward = (signal: NodeJS.Signals) => child.kill(signal);
     process.on("SIGINT", ignore);
     process.on("SIGTERM", forward);
+    process.on("SIGHUP", forward);
     const done = (code: number) => {
       process.off("SIGINT", ignore);
       process.off("SIGTERM", forward);
+      process.off("SIGHUP", forward);
       resolvePromise(code);
     };
     child.on("error", (err: NodeJS.ErrnoException) => {
@@ -49,6 +52,7 @@ export function runJoin(args: string[], spawnClaude = spawn, check = notReady): 
       );
       done(1);
     });
-    child.on("exit", (code, signal) => done(code ?? (signal ? 1 : 0)));
+    // Killed by a signal: exit as a shell would, 128 + its number.
+    child.on("exit", (code, signal) => done(code ?? (signal ? 128 + (constants.signals[signal] ?? 0) : 0)));
   });
 }

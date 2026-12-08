@@ -38,6 +38,11 @@ describe("runJoin", () => {
     expect(await runJoin(["api"], spawn, ready)).toBe(1);
   });
 
+  it("exits as a shell would when claude is killed by a signal", async () => {
+    const { spawn } = fakeSpawn({ signal: "SIGTERM" });
+    expect(await runJoin(["api"], spawn, ready)).toBe(143);
+  });
+
   it("says why the agent won't be connected, and starts it anyway", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const { spawn, calls } = fakeSpawn({});
