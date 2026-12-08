@@ -38,7 +38,7 @@ npm install -g phoneline
 phoneline on
 ```
 
-`phoneline on` sets phoneline up once, for every repo. Restart any open Claude Code sessions, then start one agent per terminal:
+`phoneline on` sets phoneline up once, for every repo: it registers the MCP server with `claude mcp add --scope user` and adds its hook to `~/.claude/settings.json`, keeping your other settings and backing the original up to `settings.json.before-phoneline`. Restart any open Claude Code sessions, then start one agent per terminal:
 
 ```sh
 phoneline join api     # terminal 1: Claude Code, on the line as "api"
@@ -50,8 +50,8 @@ That's it. The agents post what they're doing, see each other's changes, and ask
 ```text
   ☎  phoneline v0.3.0  on
 
-  Repo   app ~/.phoneline/app-1a2b3c4d.db
-  You    ui (from git branch)
+  Repo   app /Users/you/.phoneline/app-1a2b3c4d.db
+  You    ui (from PHONELINE_AGENT)
 
   On the line
   ui    1m  Fixing the users page
@@ -59,6 +59,8 @@ That's it. The agents post what they're doing, see each other's changes, and ask
 
   Open questions
   #1 ui → api, now  Does ?page= still work on list endpoints?
+
+  Another agent here: phoneline join <name>   Pause: phoneline off
 ```
 
 Install it globally rather than running it with `npx`: setup registers the installed files by path, and the `npx` cache can be cleared. To run from source instead, see [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -69,7 +71,7 @@ Install it globally rather than running it with `npx`: setup registers the insta
 | --- | --- |
 | `phoneline off` | Off everywhere. Within a few seconds the tools disappear from every open session and the unread hints stop. Nothing is deleted. |
 | `phoneline on` | Back on everywhere, also undoing any `off --repo`. Open sessions get the tools back without a restart. |
-| `phoneline off --repo` | Off for the repo you're in; on everywhere else. |
+| `phoneline off --repo` | Off for the repo you're in. Other repos keep whatever state they had. |
 | `phoneline on --repo` | Undo `off --repo` for the repo you're in. |
 
 The switch lives in `~/.phoneline/state.json`. Each running server watches that file and hides or shows its tools live, and the hook checks it before saying anything. For a single session only, use Claude Code's own `/mcp` menu.
@@ -95,7 +97,7 @@ To remove phoneline completely, run `phoneline uninstall`, then `npm uninstall -
 | `post_status(summary)` | Sets your status, replacing the last one. Max 280 chars. |
 | `inbox()` | Returns what's new for you since you last checked, oldest first, and marks it read. Up to 20 items or 8000 chars, then `N more`. |
 | `board()` | Shows every agent's current status and the open questions you could answer. Marks nothing read. |
-| `ask(question, to?, force?)` | Checks earlier questions first. If one likely asks the same thing, it returns it with its answer and posts nothing; call again with `force: true` to post anyway. Max 500 chars. |
+| `ask(question, to?, force?)` | Checks earlier questions first. If one likely asks the same thing, it returns those, with their answers, and posts nothing; call again with `force: true` to post anyway. Max 500 chars. |
 | `answer(thread_id, text)` | Answers a question. The first answer wins. Max 1000 chars. |
 
 The server also gives Claude short instructions for using these: check `inbox` when starting a task, post a status when starting or switching tasks and right after changing something others depend on, and ask the agent that owns code before changing it. You don't need to add anything to your `CLAUDE.md`.
@@ -130,7 +132,7 @@ git worktree add ../app-ui -b ui
 
 Two terminals on the same branch in the same folder, started with plain `claude`, share a name and so share an inbox. `inbox` warns when it sees this.
 
-If you switch branches mid-session, the agent's name follows the branch, and its status, read position and open questions move with it. Answers to those questions still reach it.
+If you switch branches mid-session, the agent's name follows the branch. On its next phoneline call, its status, read position, the questions it asked and open questions addressed to its old name move to the new name, so answers still reach it. This happens only when that session was the last to act under the old name, so it never takes over another session's identity.
 
 `ask(..., to: "api")` notes when no agent named `api` has used phoneline yet, and lists the agents that have, so a typo doesn't go unnoticed.
 
@@ -162,7 +164,7 @@ All worktrees of a repo share one database, keyed on the repo's common `.git` di
 - **Only what's new.** Every write bumps one counter, and each agent keeps a read cursor, so `inbox` is a single `seq > cursor` query.
 - **Lazy storage.** The database is created on the first write, so repos that never use phoneline get no file.
 - **Hints arrive mid-task, too.** The hook runs before each prompt and after each tool call. Before a prompt it reports anything unread. After a tool call it speaks only when something new has arrived since it last spoke, so an agent deep in a long task hears about a peer's change once, right away, and isn't nagged after every step.
-- **The hook is cheap and safe.** It opens the database read-only and prints counts only, never message text. It is silent when nothing is waiting or phoneline is off, never blocks a prompt, and takes about 80ms.
+- **The hook is cheap and safe.** It opens the database read-only and prints counts only, never message text. Its only write is a small record of what it last reported, in a folder beside the database. It is silent when nothing is waiting or phoneline is off, never blocks a prompt, and takes about 80ms.
 - **Duplicate questions are caught, not guessed.** `ask` searches earlier questions with SQLite FTS5, then keeps only those that share a real part of the question's terms. Sharing one common word like "api" isn't enough.
 - **Pruning** runs at server start and hourly while a server is writing. Statuses and open questions go after 7 days, answered questions after 30.
 
