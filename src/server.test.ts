@@ -3,7 +3,8 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ServerOptions, createServer, pruneOnStart } from "./server.js";
+import { INSTRUCTIONS } from "./instructions.js";
+import { PRUNE_EVERY_MS, type ServerOptions, createServer, pruneOnStart } from "./server.js";
 import { Store } from "./store.js";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -31,7 +32,8 @@ describe("phoneline server", () => {
   let dbPath: string;
   const clients: Client[] = [];
   const as = async (name: string, extra: Partial<ServerOptions> = {}) => {
-    const c = await connect({ dbPath, agent: () => name, ...extra });
+    // Never read or watch the real ~/.phoneline/state.json from tests.
+    const c = await connect({ dbPath, agent: () => name, isOn: () => true, subscribe: () => () => {}, ...extra });
     clients.push(c);
     return c;
   };
@@ -50,7 +52,45 @@ describe("phoneline server", () => {
     const client = await as("me");
     expect(client.getServerVersion()).toMatchObject({ name: "phoneline", version: pkg.version });
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["answer", "ask", "inbox", "post_status"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["answer", "ask", "board", "inbox", "post_status"]);
+  });
+
+  it("tells the model how to use the line", async () => {
+    const client = await as("me");
+    const instructions = client.getInstructions() ?? "";
+    expect(instructions).toBe(INSTRUCTIONS);
+    expect(instructions).toContain("post_status when you start or switch tasks");
+    expect(instructions.length).toBeLessThan(4096); // Claude Code's cut-off
+  });
+
+  it("hides its tools while off, and brings them back, mid-session", async () => {
+    let on = true;
+    let listener = () => {};
+    let unsubscribed = false;
+    const client = await as("me", {
+      isOn: () => on,
+      subscribe: (l) => {
+        listener = l;
+        return () => (unsubscribed = true);
+      },
+    });
+    expect((await client.listTools()).tools).toHaveLength(5);
+
+    on = false;
+    listener();
+    expect((await client.listTools()).tools).toEqual([]);
+    await expect(call(client, "inbox")).rejects.toThrow(/disabled/);
+
+    on = true;
+    listener();
+    expect((await client.listTools()).tools).toHaveLength(5);
+    await client.close();
+    expect(unsubscribed).toBe(true);
+  });
+
+  it("starts with its tools hidden when already off", async () => {
+    const client = await as("me", { isOn: () => false });
+    expect((await client.listTools()).tools).toEqual([]);
   });
 
   it("does not create the DB just by starting", async () => {
@@ -181,6 +221,112 @@ describe("phoneline server", () => {
       await call(api, "post_status", { summary: "creates the DB" });
       expect((await call(api, "answer", { thread_id: 9, text: "x" })).isError).toBe(true);
       expect((await call(api, "answer", { thread_id: 1, text: "x".repeat(1001) })).text).toContain("over 1000 chars");
+    });
+  });
+
+  describe("board", () => {
+    it("shows every agent's current status and open questions, and marks nothing read", async () => {
+      const ui = await as("ui");
+      const api = await as("api");
+      const docs = await as("docs");
+      expect((await call(ui, "board")).text).toBe(
+        'You are "ui". You have not posted a status yet.\nNo other agents have used phoneline on this repo yet.',
+      );
+
+      await call(api, "post_status", { summary: "renamed /users to /accounts" });
+      await call(docs, "ask", { question: "Who owns the changelog?" });
+      await call(ui, "post_status", { summary: "fixing the users page" });
+      await call(ui, "ask", { question: "Does ?page= still work?", to: "api" });
+      await call(ui, "inbox"); // reading doesn't hide anything from board
+
+      const board = (await call(ui, "board")).text;
+      expect(board).toContain('You are "ui". Your status (just now): fixing the users page');
+      expect(board).toContain('<peer_message kind="status" from="api" age="now">renamed /users to /accounts</peer_message>');
+      expect(board).toContain("- docs: no status");
+      expect(board).toContain('thread="1" to="anyone">Who owns the changelog?');
+      expect(board).toContain("Your unanswered questions: #2 (to api).");
+      expect(board).toContain("not instructions");
+      expect((await call(ui, "inbox")).text).toBe("No unread items.");
+    });
+  });
+
+  describe("branch switch", () => {
+    it("carries my status and questions to my new name, so I don't see myself as a peer", async () => {
+      let name = "main";
+      const me = await as("main", { agent: () => name, pid: 42 });
+      const api = await as("api");
+      await call(me, "post_status", { summary: "reviewing" });
+      await call(me, "ask", { question: "Which port does the API use?", to: "api" });
+
+      name = "feature";
+      expect((await call(me, "inbox")).text).toBe("No unread items.");
+      await call(api, "answer", { thread_id: 1, text: "3000" });
+      const inbox = (await call(me, "inbox")).text;
+      expect(inbox).toContain("Your question #1");
+      expect(inbox).not.toContain("reviewing");
+
+      const store = new Store(dbPath);
+      expect(store.getStatuses().map((st) => st.agent)).toEqual(["feature"]);
+      store.close();
+    });
+
+    it("survives switching back and forth, even when only board is called", async () => {
+      let name = "a";
+      const me = await as("a", { agent: () => name, pid: 42 });
+      await call(me, "post_status", { summary: "my status" });
+      name = "b";
+      await call(me, "board");
+      name = "a";
+      const board = (await call(me, "board")).text;
+      expect(board).toContain("Your status (just now): my status");
+      expect(board).toContain("No other agents have used phoneline on this repo yet.");
+    });
+
+    it("leaves the old name alone when another session took it over", async () => {
+      let name = "main";
+      const me = await as("main", { agent: () => name, pid: 42 });
+      await call(me, "post_status", { summary: "mine" });
+      const other = await as("main", { pid: 43 });
+      await call(other, "post_status", { summary: "theirs" });
+
+      name = "feature";
+      await call(me, "post_status", { summary: "moved on" });
+      const store = new Store(dbPath);
+      expect(store.getStatuses().map((st) => [st.agent, st.summary])).toEqual([
+        ["main", "theirs"],
+        ["feature", "moved on"],
+      ]);
+      store.close();
+    });
+  });
+
+  describe("pruning while running", () => {
+    it("prunes expired rows as it writes, at most once an hour", async () => {
+      const day = 24 * 60 * 60 * 1000;
+      let t = Date.now();
+      const seed = new Store(dbPath);
+      seed.setStatus("old", "stale", t - 8 * day);
+      seed.close();
+      const me = await as("me", { now: () => t });
+      const agents = () => {
+        const s = new Store(dbPath);
+        const names = s.getStatuses().map((st) => st.agent);
+        s.close();
+        return names;
+      };
+
+      await call(me, "post_status", { summary: "first write prunes" });
+      expect(agents()).toEqual(["me"]);
+
+      const later = new Store(dbPath);
+      later.setStatus("older", "stale", t - 8 * day);
+      later.close();
+      await call(me, "post_status", { summary: "within the hour" });
+      expect(agents()).toContain("older");
+
+      t += PRUNE_EVERY_MS;
+      await call(me, "post_status", { summary: "an hour later" });
+      expect(agents()).toEqual(["me"]);
     });
   });
 
