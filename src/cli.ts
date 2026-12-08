@@ -4,19 +4,7 @@ import { runJoin } from "./join.js";
 import { VERSION, startStdioServer } from "./server.js";
 import { renderStatus, statusView } from "./status.js";
 import { runOff, runOn } from "./toggle.js";
-import { defaultCommand, styleFor, welcome } from "./welcome.js";
-
-const USAGE = `Usage: phoneline [command]
-
-Commands:
-  status            Show who's on the line in this repo (default in a terminal, once set up)
-  join <name>       Start Claude Code here as agent <name>; extra options go to claude
-  on [--repo]       Turn phoneline on, everywhere or just for this repo; sets it up if needed
-  off [--repo]      Turn it off, everywhere or just for this repo; open sessions follow
-  init              Register phoneline with Claude Code (re-run after a Node upgrade)
-  uninstall         Remove phoneline from Claude Code; keeps ~/.phoneline
-  welcome           Show the quick tour
-  serve             Run the MCP server over stdio (default when not in a terminal)`;
+import { USAGE, defaultCommand, styleFor, welcome } from "./welcome.js";
 
 async function main(argv: string[]): Promise<void> {
   const [command = defaultCommand(!!process.stdin.isTTY, isSetUp()), ...rest] = argv;

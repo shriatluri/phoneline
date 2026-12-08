@@ -30,6 +30,18 @@ const TOOLS: [string, string][] = [
   ["answer", "reply to a question; the first answer wins"],
 ];
 
+export const USAGE = `Usage: phoneline [command]
+
+Commands:
+  status          Who's on the line in this repo (default in a terminal)
+  join <name>     Start Claude Code here as agent <name>; passes other args on
+  on [--repo]     Turn phoneline on, everywhere or for this repo; sets it up
+  off [--repo]    Turn it off, everywhere or for this repo; open sessions follow
+  init            Register with Claude Code (re-run after a Node upgrade)
+  uninstall       Remove from Claude Code; keeps ~/.phoneline
+  welcome         Show the quick tour
+  serve           Run the MCP server over stdio (default without a terminal)`;
+
 export function welcome(version: string, s: Style = plain): string {
   const pad = Math.max(...TOOLS.map(([name]) => name.length)) + 3;
   return [

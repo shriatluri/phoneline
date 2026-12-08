@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultCommand, shouldGreetOnInstall, styleFor, welcome } from "./welcome.js";
+import { USAGE, defaultCommand, shouldGreetOnInstall, styleFor, welcome } from "./welcome.js";
 
 describe("welcome", () => {
   const text = welcome("1.2.3");
@@ -11,8 +11,8 @@ describe("welcome", () => {
     for (const cmd of ["phoneline on", "phoneline join api", "phoneline off"]) expect(text).toContain(cmd);
   });
 
-  it("fits an 80-column terminal", () => {
-    const wide = text.split("\n").filter((line) => [...line].length > 80);
+  it("fits an 80-column terminal, usage included", () => {
+    const wide = `${text}\n${USAGE}`.split("\n").filter((line) => [...line].length > 80);
     expect(wide).toEqual([]);
   });
 
