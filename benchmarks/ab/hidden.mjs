@@ -54,7 +54,7 @@ await check("web: last page hides Load more", async () => {
 
 await check("cli export prints header + all 5 rows", async () => {
   const out = await new Promise((ok, bad) => {
-    import("node:child_process").then(({ execFile }) => execFile("node", [join(repo, "cli/index.js"), "users", "export"], { env: { ...process.env, TEAMBOARD_URL: base } }, (e, so) => (e ? bad(e) : ok(so))));
+    import("node:child_process").then(({ execFile }) => execFile(process.execPath, [join(repo, "cli/index.js"), "users", "export"], { env: { ...process.env, TEAMBOARD_URL: base }, timeout: 15000 }, (e, so) => (e ? bad(e) : ok(so))));
   });
   const lines = out.trim().split("\n");
   return lines[0].trim() === "id,name,email,team" && lines.length === 6;
@@ -64,5 +64,5 @@ const docs = readFileSync(join(repo, "docs/API.md"), "utf8");
 // A "?page= was removed" note is fine; documenting GET /users as live is not.
 await check("docs: /accounts, next_cursor, UUID, no GET /users", () => /\/accounts/.test(docs) && /next_cursor/.test(docs) && /uuid/i.test(docs) && !/GET \/users/.test(docs));
 server.close();
-await check("repo's own tests pass", () => { execFileSync("node", ["--test", "test/"], { cwd: repo, stdio: "pipe", timeout: 60000 }); return true; });
+await check("repo's own tests pass", () => { execFileSync(process.execPath, ["--test"], { cwd: repo, stdio: "pipe", timeout: 60000 }); return true; });
 console.log(JSON.stringify(r, null, 2));
