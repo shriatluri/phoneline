@@ -1,23 +1,32 @@
 import { spawn } from "node:child_process";
 import { cleanName } from "./identity.js";
+import { isSetUp } from "./init.js";
 import { isOn } from "./state.js";
 import { currentRepo } from "./store.js";
+
+/** Why `name` wouldn't be connected if it joined now, or undefined when it would. */
+export function notReady(name: string): string | undefined {
+  if (!isSetUp()) return `phoneline isn't set up, so "${name}" won't have its tools. Run \`phoneline on\` first.`;
+  if (!isOn(currentRepo().key)) {
+    return `phoneline is off here, so "${name}" won't hear from anyone. Run \`phoneline on\` first.`;
+  }
+  return undefined;
+}
 
 /**
  * `phoneline join <name> [claude args...]`: start Claude Code here as agent
  * `name`. Same as `PHONELINE_AGENT=<name> claude ...`, easier to remember.
  * Resolves with claude's exit code.
  */
-export function runJoin(args: string[], spawnClaude = spawn): Promise<number> {
+export function runJoin(args: string[], spawnClaude = spawn, check = notReady): Promise<number> {
   const [raw, ...rest] = args;
   if (!raw || raw.startsWith("-")) {
     console.error("Usage: phoneline join <name> [claude options]\nExample: phoneline join api");
     return Promise.resolve(1);
   }
   const name = cleanName(raw);
-  if (!isOn(currentRepo().key)) {
-    console.error(`phoneline is off here, so "${name}" won't hear from anyone. Run \`phoneline on\` first.`);
-  }
+  const problem = check(name);
+  if (problem) console.error(problem);
   console.error(`☎  Joining as "${name}". Other agents can reach you with ask(to: "${name}").`);
 
   return new Promise((resolvePromise) => {
