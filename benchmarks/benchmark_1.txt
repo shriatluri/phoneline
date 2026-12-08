@@ -43,21 +43,24 @@ each group's six branches, and a hidden end-to-end test that no agent saw
 Results
 -------
                                            A (phoneline)   B (control)
-Branches consistent with others' changes   8/12            1/12
-Lines the merge had to write               160             443
+Consistency checks passed (6 branches)     8/12            1/12
+Lines the merge wrote itself               16              85
 End-to-end checks after merge              11/11           10/11
-Agent cost (USD)                           6.63            3.85
+Agent cost (USD)                           3.64            2.33
 Merge cost (USD)                           0.55            0.75
 phoneline tool calls                       77              0
 Questions asked / answered                 8 / 6           -
 
 Per agent, group A (phoneline calls, cost in USD; B's cost in brackets):
-  api   inbox 7, answer 4, ask 3, post_status 3, board 1   1.48  [1.14]
-  ids   inbox 6, ask 3, post_status 2, board 1             1.03  [0.62]
-  sdk   inbox 7, post_status 4, answer 2, ask 1, board 1   1.15  [0.55]
-  web   inbox 3, post_status 2, ask 2, board 1             0.61  [0.48]
-  cli   inbox 4, post_status 3, ask 1, board 1             0.68  [0.55]
-  docs  inbox 9, board 2, post_status 2, ask 2             1.68  [0.51]
+  api   inbox 7, answer 4, ask 3, post_status 3, board 1   0.91  [0.67]
+  ids   inbox 6, ask 3, post_status 2, board 1             0.61  [0.37]
+  sdk   inbox 7, post_status 4, answer 2, ask 1, board 1   0.71  [0.35]
+  web   inbox 3, post_status 2, ask 2, board 1             0.37  [0.30]
+  cli   inbox 4, post_status 3, ask 1, board 1             0.42  [0.37]
+  docs  inbox 9, board 2, post_status 2, ask 2             0.63  [0.27]
+
+12 ask calls produced 8 threads. The other 4 found earlier matching
+questions and posted nothing (counted from the tool results).
 
 The hook fired for all six group A agents (each left a hook record).
 stream-json output omits hook events unless --include-hook-events is set, so
@@ -72,7 +75,7 @@ What happened
 - Group A's branches were built for the new interface before the merge. In
   group B, docs did nothing ("I can't see the other branches"), and sdk, web
   and cli all built against the old /users?page API, so the merge had to
-  rebuild those features (2.8x the merge-written lines).
+  rebuild those features (85 lines of its own against 16, 5.3x).
 - Both groups mostly work after a strong merge step. The difference is where
   the work happens and what survives it: B's merge renamed the requested
   `teamboard users export` command to `accounts export`, so the feature the
@@ -87,11 +90,11 @@ Weaknesses found
    and web "still call the removed /users?page API", using statuses those
    agents posted before they ported their code. Idea: tell agents to post a
    status when they finish, not only when they start.
-3. Cost: about 70% more agent spend. Much of it is inbox polling (docs called
+3. Cost: about 56% more agent spend. Much of it is inbox polling (docs called
    inbox 9 times) even though the hook already announces new items. Idea:
    tell agents to rely on the hint instead of polling.
-4. phoneline doesn't prevent edits to shared files: both api agents also
-   edited the SDK and CLI, so group A still had merge conflicts. It made them
+4. phoneline doesn't prevent edits to shared files: in both groups the api
+   agent also edited the SDK and CLI, so group A still had merge conflicts. It made them
    easy to resolve, not absent.
 
 Caveats
@@ -100,9 +103,26 @@ Caveats
   each prompt (real interactive sessions stay open and answer later).
 - The hidden test was written after seeing the agents' output. It accepts
   either group's naming (listAllAccounts/listAllUsers, getAccount/getUser).
-- First published scoring had A at 10/11: its docs check failed A for
-  mentioning `?page=N` in a "this was removed" note. The check now fails only
-  on documenting `GET /users` as live; B is unaffected.
+- The consistency score partly measures what group B can't know by design.
+  Each agent's work stays uncommitted until the merge, so without a channel B
+  has no way to learn about the others' changes. The docs task (3 of the 12
+  checks) can't be done at all without hearing from the others. So 8/12 vs
+  1/12 shows how much phoneline lets through, not two equal teams competing.
+
+Corrections after review (all numbers above are corrected)
+----------------------------------------------------------
+- Cost: resumed sessions report total_cost_usd cumulatively, and the first
+  grader added round 2 to round 1, counting round 1 twice. First published:
+  $6.63 vs $3.85 ("about 70% more"). Corrected: $3.64 vs $2.33 (56% more).
+- Merge lines: the first metric counted every line in a conflicted hunk,
+  including lines kept as-is from one side. It now counts only lines in
+  neither parent ("++" in the combined diff), plus any fix-up commits.
+  First published: 160 vs 443. Corrected: 16 vs 85.
+- End-to-end: first scoring had A at 10/11, because the docs check failed
+  A for mentioning `?page=N` in a "this was removed" note. The check now
+  fails only on documenting `GET /users` as live; B is unaffected.
+- Labels: "8 of 12 branches" was wrong. There are 6 branches and 12 checks
+  across them.
 
 The line, as group A's agents left it
 -------------------------------------
