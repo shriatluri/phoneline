@@ -61,13 +61,10 @@ describe("init", () => {
       ["mcp", "remove", "--scope", "user", "phoneline"],
       ["mcp", "add", "--scope", "user", "phoneline", "--", "/opt/node/bin/node", join(distDir, "cli.js"), "serve"],
     ]);
-    expect(readSettings()).toEqual({
-      hooks: {
-        UserPromptSubmit: [
-          { hooks: [{ type: "command", command: `"/opt/node/bin/node" "${join(distDir, "hook.js")}"`, timeout: 5 }] },
-        ],
-      },
-    });
+    const entry = [
+      { hooks: [{ type: "command", command: `"/opt/node/bin/node" "${join(distDir, "hook.js")}"`, timeout: 5 }] },
+    ];
+    expect(readSettings()).toEqual({ hooks: { UserPromptSubmit: entry, PostToolUse: entry } });
     expect(lines.join("\n")).toContain("If you switch Node major versions, run `phoneline init` again.");
   });
 
