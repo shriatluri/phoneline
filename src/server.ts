@@ -53,7 +53,12 @@ export function createServer(opts: ServerOptions = {}): McpServer {
     const at = now();
     if (at - lastPrune >= PRUNE_EVERY_MS) {
       lastPrune = at;
-      store.prune(at);
+      // Housekeeping must never fail the write that triggered it.
+      try {
+        store.prune(at);
+      } catch (err) {
+        console.error(`phoneline: pruning failed: ${err}`);
+      }
     }
     return store;
   };
