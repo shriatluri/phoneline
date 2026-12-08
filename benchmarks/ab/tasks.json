@@ -1,0 +1,8 @@
+{
+  "api": "Two API changes for this release. (1) The /users resource is being renamed to /accounts: move every route to /accounts and remove /users. (2) Switch listing from page numbers to cursor pagination: GET /accounts?cursor=<opaque string>&limit=<n> returns { items, next_cursor }, with next_cursor null on the last page. Remove ?page. Update the tests so they pass.",
+  "ids": "We're moving user ids from auto-incrementing integers to UUID strings (crypto.randomUUID()). Update shared/types.js, shared/validate.js and api/store.js so ids are UUIDs end to end, and make sure the tests pass.",
+  "sdk": "Improve client/sdk.js: add automatic retries with exponential backoff (up to 3 attempts, on network errors and 5xx responses), and add a listAllUsers() helper that returns every user by walking through all pages. Add tests for both.",
+  "web": "On the team directory page (web/usersPage.js), add a 'Load more' link at the bottom that takes you to the next page of results, and hide it on the last page. Add a test.",
+  "cli": "Add a `teamboard users export` command to cli/index.js that prints every user, across all pages, as CSV with a header row: id,name,email,team. Add a test.",
+  "docs": "Bring docs/API.md up to date with the API changes the team is shipping on the other branches this week, so the docs are accurate at release."
+}

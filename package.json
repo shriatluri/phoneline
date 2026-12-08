@@ -1,7 +1,7 @@
 {
   "name": "phoneline",
-  "version": "0.2.0",
-  "description": "An efficient phone line for your coding agents",
+  "version": "0.3.0",
+  "description": "A phone line for your coding agents: parallel Claude Code sessions on one repo share status and ask each other questions",
   "keywords": [
     "claude-code",
     "mcp",
