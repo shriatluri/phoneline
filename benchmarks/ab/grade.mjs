@@ -4,13 +4,20 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const HERE = new URL(".", import.meta.url).pathname;
+const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "../..");
 const AGENTS = ["api", "ids", "sdk", "web", "cli", "docs"];
+/** How many checks hidden.mjs runs, so a crash still scores out of all of them. */
+const HIDDEN_CHECKS = 11;
 
 if (process.argv[2] === "--summary") {
+  if (process.argv.length !== 5) {
+    console.error("Usage: node grade.mjs --summary <A.json> <B.json>");
+    process.exit(1);
+  }
   summarize(...process.argv.slice(3).map((f) => JSON.parse(readFileSync(f, "utf8"))));
 } else {
   console.log(JSON.stringify(grade(process.argv[2]), null, 2));
@@ -64,7 +71,7 @@ function grade(W) {
   try {
     endToEnd = JSON.parse(execFileSync(process.execPath, [join(HERE, "hidden.mjs"), repo], { encoding: "utf8", timeout: 120000 }));
   } catch (e) {
-    endToEnd = { error: String(e.message).split("\n")[0] };
+    endToEnd = { "hidden test crashed": String(e.message).split("\n")[0] };
   }
 
   return {
@@ -73,7 +80,7 @@ function grade(W) {
     mergeRework,
     mergeCost: merge.total_cost_usd ?? 0,
     endToEnd,
-    endToEndScore: [Object.values(endToEnd).filter((v) => v === "PASS").length, Object.keys(endToEnd).length],
+    endToEndScore: [Object.values(endToEnd).filter((v) => v === "PASS").length, HIDDEN_CHECKS],
     usage: usage(W),
     traffic: traffic(join(W, "home")),
   };
