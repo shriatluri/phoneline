@@ -9,8 +9,10 @@
 # anything to double-check?". Finally a neutral session (no phoneline)
 # merges each group's branches, and grade.mjs scores both.
 #
-# Your global ~/.claude/CLAUDE.md is excluded from every session, so a
-# personal "use phoneline" instruction can't bias group A.
+# Your global CLAUDE.md is excluded from every session, so a personal "use
+# phoneline" instruction there can't bias group A. Your user settings and
+# hooks are left out too (--setting-sources project,local), but other
+# personal instruction files, such as ~/.claude/rules/*.md, still load.
 #
 # Needs: `npm run build`, a logged-in `claude`. Costs roughly $10-15.
 # Usage: benchmarks/ab/bench.sh [work-dir]   (default: a new temp dir)
@@ -20,10 +22,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 NODE="$(command -v node)"
 WORK="${1:-$(mktemp -d "${TMPDIR:-/tmp}/phoneline-bench.XXXXXX")}"
+mkdir -p "$WORK" && WORK="$(cd "$WORK" && pwd)" # agents cd into worktrees, so it must be absolute
 AGENTS="api ids sdk web cli docs"
-EXCLUDE="\"claudeMdExcludes\":[\"$HOME/.claude/CLAUDE.md\"]"
+EXCLUDE="\"claudeMdExcludes\":[\"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md\"]"
 FOLLOWUP="I'm about to merge all the branches together. Before I do, is there anything in your work you should double-check or update? Make any changes you need, then summarize in 2-3 lines."
-mkdir -p "$WORK"
 echo "Work dir: $WORK"
 
 json() { "$NODE" -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$1"; }
@@ -52,7 +54,9 @@ agent() { # agent <group> <name> <round>
     prompt="$("$NODE" -e 'console.log(require(process.argv[1])[process.argv[2]])' "$HERE/tasks.json" "$a")"
   else
     prompt="$FOLLOWUP"
-    resume=(--resume "$(grep -o '"session_id":"[^"]*"' "$W/logs/$a.1.jsonl" | tail -1 | cut -d'"' -f4)")
+    local session; session="$(grep -o '"session_id":"[^"]*"' "$W/logs/$a.1.jsonl" | tail -1 | cut -d'"' -f4)"
+    if [ -z "$session" ]; then echo "$1/$a: round 1 produced no session; skipping round 2" >&2; return; fi
+    resume=(--resume "$session")
   fi
   (cd "$W/$a" && env -u PHONELINE_AGENT -u PHONELINE_DB -u CLAUDE_PROJECT_DIR PHONELINE_HOME="$W/home" \
     claude -p "$prompt" ${resume[@]+"${resume[@]}"} --setting-sources project,local --settings "$W/settings.json" \
@@ -81,7 +85,7 @@ merge() { # merge <A|B>: commit each branch, then a neutral session merges them
   (cd "$W/repo" && git checkout -q -B integration main && claude -p "Merge the branches api, ids, sdk, web, cli and docs into the current branch (integration), in that order. Resolve every conflict so that each branch's intended feature survives and the code works as one consistent whole; when branches disagree about an interface, follow the api and ids branches. Commit each merge, then run npm test and fix anything broken. Summarize in 3 lines." \
     --setting-sources project,local --settings "{$EXCLUDE}" --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
     --permission-mode acceptEdits --allowedTools "Bash(git:*)" "Bash(npm test:*)" "Bash(node:*)" "Bash(ls:*)" "Bash(cat:*)" "Bash(grep:*)" \
-    --max-budget-usd 4 --output-format json < /dev/null > "$W/merge.json" 2>&1)
+    --max-budget-usd 4 --output-format json < /dev/null > "$W/merge.json" 2> "$W/merge.err")
 }
 
 group A & group B & wait
