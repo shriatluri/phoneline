@@ -2,8 +2,8 @@ import Database from "better-sqlite3";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { phonelineHome } from "./state.js";
 
 export const SCHEMA_VERSION = 1;
 
@@ -95,6 +95,14 @@ export interface Status {
   seq: number;
 }
 
+export interface RenameOptions {
+  /** The process making the move; it must be the old name's last owner. */
+  pid: number;
+  /** Questions this process asked under the old name. */
+  threadIds?: number[];
+  now?: number;
+}
+
 export interface Thread {
   id: number;
   from_agent: string;
@@ -119,16 +127,39 @@ const STOPWORDS = new Set(
   ).split(" "),
 );
 
+/** A rough stem, so "test", "tests" and "testing" count as one term. FTS still matches with porter. */
+function roughStem(term: string): string {
+  return term.length > 4 ? term.replace(/(ing|ed|es|s)$/, "") : term;
+}
+
+/** The words of `text` worth searching on: lowercased, no stopwords, one per rough stem. */
+export function searchTerms(text: string): string[] {
+  const byStem = new Map<string, string>();
+  for (const t of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
+    if (t.length > 1 && !STOPWORDS.has(t) && !byStem.has(roughStem(t))) byStem.set(roughStem(t), t);
+  }
+  return [...byStem.values()];
+}
+
 /**
  * Turn free text into an FTS5 query: drop stopwords, quote each remaining
  * term, OR them together. Returns undefined when nothing is left to search.
  */
 export function ftsQuery(text: string): string | undefined {
-  const terms = new Set(
-    (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((t) => t.length > 1 && !STOPWORDS.has(t)),
-  );
-  return terms.size ? [...terms].map((t) => `"${t}"`).join(" OR ") : undefined;
+  const terms = searchTerms(text);
+  return terms.length ? terms.map((t) => `"${t}"`).join(" OR ") : undefined;
 }
+
+/**
+ * How much of two questions must overlap for ask to call them duplicates.
+ * One shared word is common within a repo ("api", "auth"), so it only counts
+ * when it is a real share of both questions: at least a third of the new
+ * question's terms, and a quarter of the earlier one's.
+ */
+export const DUPLICATE_OVERLAP = { ofNew: 1 / 3, ofEarlier: 1 / 4 };
+
+/** How many bm25-ranked candidates the overlap check looks at. */
+const DUPLICATE_CANDIDATES = 20;
 
 /** The directory Claude Code was started in; the server and hook both resolve from here. */
 export function projectDir(): string {
@@ -161,9 +192,9 @@ export function repoKey(root: string): string {
   return `${name}-${hash}`;
 }
 
-/** PHONELINE_DB wins; otherwise ~/.phoneline/<repo-key>.db */
-export function defaultDbPath(cwd = projectDir()): string {
-  return process.env.PHONELINE_DB || join(homedir(), ".phoneline", `${repoKey(repoRoot(cwd))}.db`);
+/** PHONELINE_DB wins; otherwise <PHONELINE_HOME>/<repo-key>.db (see phonelineHome). */
+export function defaultDbPath(cwd = projectDir(), root = repoRoot(cwd)): string {
+  return process.env.PHONELINE_DB || join(phonelineHome(), `${repoKey(root)}.db`);
 }
 
 /**
@@ -194,12 +225,26 @@ export class Store {
     mkdirSync(dirname(path), { recursive: true });
     // timeout = busy_timeout: wait up to 5s for another process's write lock.
     this.db = new Database(path, { timeout: 5000 });
-    this.db.pragma("foreign_keys = ON");
-    // Switching a new file to WAL needs an exclusive lock and can fail with
-    // SQLITE_BUSY without honoring the busy timeout, e.g. when several
-    // terminals start at once. Retry briefly.
-    retryBusy(() => this.db.pragma("journal_mode = WAL"));
-    this.write(() => this.db.exec(SCHEMA));
+    try {
+      this.db.pragma("foreign_keys = ON");
+      // Switching a new file to WAL needs an exclusive lock and can fail with
+      // SQLITE_BUSY without honoring the busy timeout, e.g. when several
+      // terminals start at once. Retry briefly.
+      retryBusy(() => this.db.pragma("journal_mode = WAL"));
+      // Check before writing our schema: running it over a newer one could
+      // recreate tables or triggers the newer version dropped.
+      const found = this.storedSchemaVersion();
+      if (found > SCHEMA_VERSION) {
+        throw new Error(
+          `${path} was written by a newer phoneline (schema ${found}; this one reads ${SCHEMA_VERSION}). ` +
+            "Update with `npm install -g phoneline@latest`, then run `phoneline init`.",
+        );
+      }
+      this.write(() => this.db.exec(SCHEMA));
+    } catch (err) {
+      this.db.close();
+      throw err;
+    }
   }
 
   close(): void {
@@ -310,14 +355,16 @@ export class Store {
   }
 
   /**
-   * Up to `limit` threads whose questions best match `text`, best first by
-   * bm25. There is no score cutoff: bm25 scores shift with the corpus, so the
-   * caller (ultimately the model) judges whether a match is a real duplicate.
+   * Up to `limit` earlier threads that likely ask the same thing as `text`,
+   * best first by bm25. A thread must share enough terms with `text` (see
+   * DUPLICATE_OVERLAP), counted through the FTS index so stemming applies:
+   * "listening" matches "listen". bm25 alone has no stable cutoff, since its
+   * scores shift with the corpus.
    */
   searchThreads(text: string, limit = 3): Thread[] {
-    const query = ftsQuery(text);
-    if (!query) return [];
-    return this.db
+    const terms = searchTerms(text);
+    if (terms.length === 0) return [];
+    const candidates = this.db
       .prepare(
         `SELECT threads.* FROM threads_fts
            JOIN threads ON threads.id = threads_fts.rowid
@@ -325,7 +372,26 @@ export class Store {
           ORDER BY bm25(threads_fts)
           LIMIT ?`,
       )
-      .all(query, limit) as Thread[];
+      .all(ftsQuery(text), DUPLICATE_CANDIDATES) as Thread[];
+    if (candidates.length === 0) return [];
+
+    const shared = new Map<number, number>();
+    const matching = this.db.prepare(
+      "SELECT rowid AS id FROM threads_fts WHERE threads_fts MATCH ? AND rowid IN (SELECT value FROM json_each(?))",
+    );
+    const ids = JSON.stringify(candidates.map((t) => t.id));
+    for (const term of terms) {
+      for (const { id } of matching.all(`"${term}"`, ids) as { id: number }[]) {
+        shared.set(id, (shared.get(id) ?? 0) + 1);
+      }
+    }
+    return candidates
+      .filter((t) => {
+        const n = shared.get(t.id) ?? 0;
+        const earlier = Math.max(1, searchTerms(t.question).length);
+        return n / terms.length >= DUPLICATE_OVERLAP.ofNew && n / earlier >= DUPLICATE_OVERLAP.ofEarlier;
+      })
+      .slice(0, limit);
   }
 
   getThread(id: number): Thread | undefined {
@@ -349,15 +415,59 @@ export class Store {
     return row?.last_seq ?? 0;
   }
 
-  setCursor(agent: string, lastSeq: number): void {
+  setCursor(agent: string, lastSeq: number, now = Date.now()): void {
     this.write(() => {
-      this.registerAgent(agent);
+      this.registerAgent(agent, now);
       this.db
         .prepare(
           `INSERT INTO read_cursors (agent, last_seq) VALUES (?, ?)
            ON CONFLICT(agent) DO UPDATE SET last_seq = excluded.last_seq`,
         )
         .run(agent, lastSeq);
+    });
+  }
+
+  /**
+   * Carry an agent's state over to a new name after its branch changed
+   * mid-session, but only if process `pid` was the last to act as the old
+   * name, i.e. the old name was this agent. Moves its status (unless the new
+   * name already has a newer one), its read position, the questions it asked
+   * (`threadIds`) and open questions addressed to the old name, then retires
+   * the old name. The check and the move are one transaction. Returns whether
+   * anything moved.
+   */
+  renameAgent(from: string, to: string, { pid, threadIds = [], now = Date.now() }: RenameOptions): boolean {
+    return this.write(() => {
+      if (from === to || this.getAgent(from)?.server_pid !== pid) return false;
+      this.registerAgent(to, now, pid);
+
+      const statusOf = this.db.prepare("SELECT * FROM statuses WHERE agent = ?");
+      const old = statusOf.get(from) as Status | undefined;
+      const current = statusOf.get(to) as Status | undefined;
+      this.db.prepare("DELETE FROM statuses WHERE agent = ?").run(from);
+      if (old && (!current || old.seq > current.seq)) {
+        this.db
+          .prepare(
+            `INSERT INTO statuses (agent, summary, updated_at, seq) VALUES (?, ?, ?, ?)
+             ON CONFLICT(agent) DO UPDATE SET
+               summary = excluded.summary, updated_at = excluded.updated_at, seq = excluded.seq`,
+          )
+          .run(to, old.summary, old.updated_at, old.seq);
+      }
+
+      this.setCursor(to, Math.max(this.getCursor(from), this.getCursor(to)), now);
+      this.db.prepare("DELETE FROM read_cursors WHERE agent = ?").run(from);
+      this.db
+        .prepare("UPDATE threads SET from_agent = ? WHERE from_agent = ? AND id IN (SELECT value FROM json_each(?))")
+        .run(to, from, JSON.stringify(threadIds));
+      this.db.prepare("UPDATE threads SET to_agent = ? WHERE to_agent = ? AND answer IS NULL").run(to, from);
+
+      // Retire the old name. Its row stays only while questions asked under
+      // it by other sessions still reference it, and then no process owns it.
+      const asked = this.db.prepare("SELECT 1 FROM threads WHERE from_agent = ?").get(from);
+      if (asked) this.db.prepare("UPDATE agents SET server_pid = NULL WHERE name = ?").run(from);
+      else this.db.prepare("DELETE FROM agents WHERE name = ?").run(from);
+      return true;
     });
   }
 
@@ -394,6 +504,14 @@ export class Store {
       .prepare("UPDATE meta SET value = value + 1 WHERE key = 'seq' RETURNING value")
       .get() as { value: number };
     return row.value;
+  }
+
+  /** The schema version already in the file; 0 for a new file. */
+  private storedSchemaVersion(): number {
+    const hasMeta = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get();
+    if (!hasMeta) return 0;
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: number } | undefined;
+    return row?.value ?? 0;
   }
 
   private metaValue(key: string): number {

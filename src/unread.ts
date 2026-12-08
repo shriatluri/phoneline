@@ -60,6 +60,8 @@ export interface UnreadCounts {
   total: number;
   /** Open questions addressed to `me` by name. */
   questionsForMe: number;
+  /** The newest unread item's seq; 0 when nothing is unread. */
+  latest: number;
 }
 
 /** The same items as unreadItems, counted in SQL. */
@@ -67,7 +69,8 @@ export function countUnread(db: Database.Database, me: string, cursor: number, n
   const row = db
     .prepare(
       `SELECT count(*) AS total,
-              coalesce(sum(kind = 'question' AND "to" = @me), 0) AS questionsForMe
+              coalesce(sum(kind = 'question' AND "to" = @me), 0) AS questionsForMe,
+              coalesce(max(seq), 0) AS latest
          FROM (${UNREAD_SQL})`,
     )
     .get(params(me, cursor, now)) as UnreadCounts;

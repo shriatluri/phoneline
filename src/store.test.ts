@@ -131,9 +131,69 @@ describe("Store", () => {
     expect(top("where do DB migrations live")).toBe(ids[2]);
     expect(top("running e2e tests on my machine")).toBe(ids[3]);
     expect(top("who is responsible for the auth middleware")).toBe(ids[4]);
-    expect(store.searchThreads("port zod migrations tests")).toHaveLength(3); // 4 match; capped at 3
+    // Sharing one term with each earlier question isn't enough to call it a duplicate.
+    expect(store.searchThreads("port zod migrations tests")).toEqual([]);
     expect(store.searchThreads("what is the")).toEqual([]); // only stopwords
     expect(store.searchThreads("kubernetes")).toEqual([]);
+  });
+
+  it("doesn't call a question a duplicate for sharing one common word", () => {
+    const base = store.createThread("ui", "Where is the api base URL configured?");
+    expect(store.searchThreads("Does the api return 404 for deleted accounts?")).toEqual([]);
+    expect(store.searchThreads("Where is the API base url set?").map((t) => t.id)).toEqual([base.id]);
+    for (let i = 0; i < 4; i++) store.createThread("ui", "Where is the api base URL configured?");
+    expect(store.searchThreads("api base url configured")).toHaveLength(3); // capped
+  });
+
+  it("counts a word and its variants once", () => {
+    store.createThread("ui", "Where are unit test fixtures stored for the payment service integration?");
+    expect(store.searchThreads("testing tests setup")).toEqual([]);
+  });
+
+  it("moves an agent's status, cursor and questions to its new name, and retires the old one", () => {
+    store.registerAgent("main", 1, 42);
+    store.setStatus("main", "refactoring auth");
+    const mine = store.createThread("main", "who owns billing?");
+    const forMe = store.createThread("ui", "is auth done?", "main");
+    store.setCursor("main", store.currentSeq());
+    const cursor = store.currentSeq();
+
+    expect(store.renameAgent("main", "feature", { pid: 42, threadIds: [mine.id] })).toBe(true);
+    expect(store.getStatuses().map((st) => [st.agent, st.summary])).toEqual([["feature", "refactoring auth"]]);
+    expect(store.getCursor("feature")).toBe(cursor);
+    expect(store.getThread(mine.id)?.from_agent).toBe("feature");
+    expect(store.getThread(forMe.id)?.to_agent).toBe("feature");
+    expect(store.getAgent("feature")?.server_pid).toBe(42); // so switching back works too
+    expect(store.getAgent("main")).toBeUndefined();
+
+    expect(store.renameAgent("feature", "main", { pid: 42 })).toBe(true);
+    expect(store.getStatuses().map((st) => st.agent)).toEqual(["main"]);
+  });
+
+  it("only renames a name this process owns, and keeps the newer status", () => {
+    store.registerAgent("main", 1, 7);
+    store.setStatus("main", "theirs");
+    expect(store.renameAgent("main", "feature", { pid: 42 })).toBe(false);
+    expect(store.getStatuses().map((st) => st.agent)).toEqual(["main"]);
+
+    store.registerAgent("old", 1, 42);
+    store.setStatus("old", "older");
+    store.setStatus("fresh", "newer");
+    store.renameAgent("old", "fresh", { pid: 42 });
+    expect(store.getStatuses().find((st) => st.agent === "fresh")?.summary).toBe("newer");
+
+    // A question another session asked under the old name keeps its row alive, unowned.
+    store.registerAgent("shared", 1, 42);
+    store.createThread("shared", "asked by someone else");
+    store.renameAgent("shared", "mine", { pid: 42 });
+    expect(store.getAgent("shared")?.server_pid).toBeNull();
+  });
+
+  it("refuses a DB written by a newer phoneline without writing to it", () => {
+    store.db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(SCHEMA_VERSION + 1);
+    store.db.exec("DROP TRIGGER threads_fts_update"); // as if the newer schema removed it
+    expect(() => new Store(dbPath)).toThrow(/newer phoneline/);
+    expect(store.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'threads_fts_update'").get()).toBeUndefined();
   });
 
   it("round-trips read cursors", () => {
