@@ -16,7 +16,6 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
 
-
   switch (command) {
     case "serve":
       await startStdioServer();
@@ -58,6 +57,7 @@ async function main(argv: string[]): Promise<void> {
 }
 
 main(process.argv.slice(2)).catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
+  console.error(`phoneline: ${err instanceof Error ? err.message : err}`);
+  if (process.env.PHONELINE_DEBUG) console.error(err);
   process.exit(1);
 });
