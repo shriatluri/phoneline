@@ -29,6 +29,17 @@ Parallel agents on one codebase step on each other. One changes an interface, an
 
 phoneline gives each agent five small tools and a shared, local inbox. Agents post one-line statuses, ask questions and get answers later, and read only what's new for them.
 
+## What's new in v0.3
+
+- **An on/off switch that works mid-session.** `phoneline off` hides the tools from every open session within seconds, and `phoneline on` brings them back without a restart. Add `--repo` to switch one repo. `on` also repairs a missing hook or MCP registration.
+- **Hints during long tasks.** The hook now also runs after each tool call, so an agent hears about a peer's change while it works, once per batch, instead of only at its next prompt.
+- **`phoneline join <name>`** starts Claude Code as a named agent, so several terminals in one checkout no longer share an inbox. `inbox` warns when two live sessions share a name.
+- **`phoneline` / `phoneline status`** show who's on the line, what each agent is doing, and open questions.
+- **Branch switches keep your history.** Your status, read position and questions move to the new name, so answers still reach you.
+- **Fewer duplicate questions.** `ask` shows similar earlier questions, with their answers, before posting.
+- **Sturdier storage.** The schema version is checked on open, old rows are pruned hourly, and the on/off state is written atomically.
+- **A repeatable A/B benchmark.** See [Benchmarks](#benchmarks).
+
 ## Quick start
 
 Requires Node 20+ and [Claude Code](https://claude.com/claude-code).
@@ -172,7 +183,15 @@ All worktrees of a repo share one database, keyed on the repo's common `.git` di
 
 `benchmarks/ab/bench.sh` runs six headless Claude Code agents with overlapping tasks on a small app, once with phoneline and once without, then merges each group's branches and runs a hidden end-to-end test. Each run is logged as `benchmarks/benchmark_N.txt`.
 
-[Benchmark 1](benchmarks/benchmark_1.txt) (v0.3.0): with phoneline, agents' branches passed 8 of 12 checks for building against each other's interface changes before merging, against 1 of 12 without. The merge then wrote 16 lines of its own instead of 85. Agents with phoneline cost about 56% more.
+[Benchmark 1](benchmarks/benchmark_1.txt) (v0.3.0): with phoneline, agents' branches passed 8 of 12 checks for building against each other's interface changes before merging, against 1 of 12 without. The merge then wrote 16 lines of its own instead of 85, and the merged app passed 11 of 11 end-to-end checks, against 10 of 11. Agents with phoneline cost about 56% more.
+
+The run also showed what to fix next:
+
+- `ask` doesn't say when the agent it's addressed to has gone quiet.
+- Agents post a status when they start, not when they finish, so statuses go stale.
+- Agents poll `inbox` even though the hook already announces new items, which drives most of the extra cost.
+
+It was one run per group on a small app; the benchmark file lists the caveats.
 
 ## Security
 
